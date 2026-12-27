@@ -148,7 +148,7 @@ test('release and reusable review workflows keep version inputs and checks safe'
   const review = fs.readFileSync(path.join(workflows, 'jambavan-review.yml'), 'utf8');
   const release = fs.readFileSync(path.join(workflows, 'release.yml'), 'utf8');
 
-  assert.match(ci, /node-version: \[20, '22\.14\.0', 22, 24, 26\]/);
+  assert.match(ci, /node-version: \['20\.19\.0', 20, '22\.14\.0', 22, 24, 26\]/);
   assert.match(ci, /shell: powershell/);
   assert.match(ci, /PSVersionTable\.PSVersion\.Major/);
   assert.match(review, /^\s{6}package_version:$/m);
@@ -156,12 +156,17 @@ test('release and reusable review workflows keep version inputs and checks safe'
   assert.match(review, /Invalid package_version: \$PACKAGE_VERSION/);
   assert.match(review, /npx --yes "jambavan@\$PACKAGE_VERSION" review-pack/);
   assert.match(release, /\[\[ "\$GITHUB_REF_NAME" != "v\$package_version" \]\]/);
-  const publish = release.indexOf('npm publish "$PACKAGE" --provenance --access public');
-  for (const command of ['docs-check', 'installer-check', 'coverage', 'lint', 'smoke:pack']) {
-    const check = `npm run ${command}`;
-    assert.ok(release.indexOf(check) > 0 && release.indexOf(check) < publish);
+  const { scripts } = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+  const checks = scripts.prepublishOnly.split(' && ');
+  for (const check of ['npm run audit:prod', 'npm run docs-check', 'npm run installer-check', 'npm run lint', 'npm test', 'npm run coverage']) {
+    assert.ok(checks.includes(check), 'Missing prepublish check: ' + check);
   }
-  assert.ok(release.indexOf('npm test') > 0 && release.indexOf('npm test') < publish);
+  assert.match(scripts['audit:prod'], /^npm audit --omit=dev --audit-level=moderate\b/);
+  const verify = release.indexOf('run: npm run prepublishOnly');
+  const smoke = release.indexOf('run: npm run smoke:pack');
+  const publish = release.indexOf('run: npm publish "$PACKAGE" --provenance --access public');
+  assert.ok(verify > 0 && verify < smoke && smoke < publish, 'Verify, smoke-test and publish in order');
+  assert.match(release, /needs: publish-npm/);
   assert.match(release, /git merge-base --is-ancestor "\$GITHUB_SHA" origin\/main/);
   assert.match(release, /PACKAGE: \$\{\{ steps\.smoke\.outputs\.package \}\}/);
   assert.match(release, /id-token: write/);

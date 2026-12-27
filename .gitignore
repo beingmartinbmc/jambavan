@@ -10,3 +10,5 @@ dist/
 coverage/
 .idea/
 *.original.md
+
+/assets/potion.bin*

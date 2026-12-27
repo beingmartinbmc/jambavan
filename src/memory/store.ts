@@ -13,12 +13,13 @@
  *   index.md             ← auto-generated bundle directory
  *   log.md               ← chronological update history
  *
- * Search: BM25 over title + tags + body — no embeddings, no external services.
+ * Search: BM25 and offline semantic reranking over filtered documents.
  */
 
 import * as fs   from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import { forgetVectors, rerank } from './semantic';
 import { terms } from '../context/terms';
 import { ensureGeneratedStateDir } from '../config/jambavan.config';
 
@@ -166,11 +167,17 @@ export function searchMemoryDocs<T extends MemoryDoc>(
   query: string,
   docs: T[],
   limit = 10,
+  home?: string,
+  contextual?: Map<T, number>,
 ): Array<{ doc: T; score: number }> {
   if (docs.length === 0) return [];
   const qTerms = terms(query, true);
   if (qTerms.length === 0) return docs.slice(0, limit).map(doc => ({ doc, score: 0 }));
 
+  return rerank(query, docs, keywordScores(qTerms, docs), limit, home, contextual);
+}
+
+export function keywordScores(qTerms: string[], docs: MemoryDoc[]): number[] {
   const corpus = docs.map(doc => {
     const { frontmatter: fm, body } = doc;
     return terms([
@@ -189,13 +196,7 @@ export function searchMemoryDocs<T extends MemoryDoc>(
     for (const term of new Set(tokens)) df.set(term, (df.get(term) ?? 0) + 1);
   }
 
-  return docs.map((doc, i) => ({
-    doc,
-    score: bm25Score(qTerms, corpus[i], avgL, df, n),
-  }))
-    .filter(result => result.score > 0)
-    .sort((a, b) => b.score - a.score || b.doc.frontmatter.timestamp.localeCompare(a.doc.frontmatter.timestamp))
-    .slice(0, limit);
+  return corpus.map(tokens => bm25Score(qTerms, tokens, avgL, df, n));
 }
 
 // ── Store ─────────────────────────────────────────────────────────────────────
@@ -362,7 +363,7 @@ export class MemoryStore {
       includeInvalidated: opts.includeInvalidated,
       collection: opts.collection,
     });
-    return searchMemoryDocs(query, all, opts.limit ?? 10);
+    return searchMemoryDocs(query, all, opts.limit ?? 10, this.readOnly ? undefined : this.bundleRoot);
   }
 
   // ── Invalidate / delete ─────────────────────────────────────────────────────
@@ -396,6 +397,7 @@ export class MemoryStore {
     const filePath = path.join(this.scopeDir(scope), `${slug}.md`);
     if (!fs.existsSync(filePath)) return false;
     const doc = this.readDoc(filePath);
+    forgetVectors(this.bundleRoot, id);
     fs.rmSync(filePath);
     if (doc) {
       this.appendLog({ action: 'delete', id, title: doc.frontmatter.title });
@@ -409,6 +411,7 @@ export class MemoryStore {
     const scopeDir = this.scopeDir(slugify(scope));
     if (!fs.existsSync(scopeDir)) return 0;
     const docs = this.docsInDir(scopeDir, { includeInvalidated: true });
+    forgetVectors(this.bundleRoot, slugify(scope) + '/');
     fs.rmSync(scopeDir, { recursive: true, force: true });
     this.appendLog({ action: 'delete-scope', id: scope, title: `all in ${scope}` });
     return docs.length;

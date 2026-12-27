@@ -18,7 +18,9 @@ import * as fs from 'fs';
 import { identifierWords, terms as queryTerms } from '../context/terms';
 import * as path from 'path';
 import { projectFiles, projectIgnore } from './project-files';
-import { DatabaseSync } from 'node:sqlite';
+import { PortableIndex, portableDir } from './portable';
+import { SQLite } from './sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import { FileCache } from './file-cache';
 import { ASTParser, type Symbol, type ParsedFile } from './ast-parser';
 import { ensureGeneratedStateDir, type JambavanConfig } from '../config/jambavan.config';
@@ -57,16 +59,24 @@ export interface ReExportRow {
 }
 
 export class JambavanIndex {
-  private cache:  FileCache;
+  private cache: FileCache | PortableIndex;
   private parser: ASTParser;
-  private db:     DatabaseSync;
+  private db!: DatabaseSync;
   private failures = new Map<string, IndexFailure>();
+
+  static exists(indexDir: string) {
+    return fs.existsSync(path.join(indexDir, SQLite ? 'symbols.db' : portableDir));
+  }
 
   constructor(private config: JambavanConfig) {
     ensureGeneratedStateDir(config.indexDir);
-    this.cache  = new FileCache(config.indexDir);
     this.parser = new ASTParser();
-    this.db     = new DatabaseSync(path.join(config.indexDir, 'symbols.db'));
+    if (!SQLite) {
+      this.cache = new PortableIndex(config.indexDir);
+      return;
+    }
+    this.cache = new FileCache(config.indexDir, SQLite);
+    this.db = new SQLite(path.join(config.indexDir, 'symbols.db'));
     // Faster, safe-enough durability for a rebuildable index (WAL + relaxed fsync).
     this.db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL');
     this.initSymbolDB();
@@ -239,14 +249,17 @@ export class JambavanIndex {
       }
       if (!fs.existsSync(filePath)) return 0;
       if (!ASTParser.canParse(filePath)) {
-        this.cache.markIndexed(filePath, 0);
+        if (this.cache instanceof FileCache) this.cache.markIndexed(filePath, 0);
         this.failures.delete(filePath);
         return 0;
       }
 
       const parsed = this.parser.parseFile(filePath);
-      this.replaceFile(parsed);
-      this.cache.markIndexed(filePath, parsed.symbols.length);
+      if (this.cache instanceof PortableIndex) this.cache.replace(parsed);
+      else {
+        this.replaceFile(parsed);
+        this.cache.markIndexed(filePath, parsed.symbols.length);
+      }
       this.failures.delete(filePath);
       return parsed.symbols.length;
     } catch (err) {
@@ -261,8 +274,10 @@ export class JambavanIndex {
    * Remove all symbols, re-exports, and cache entry for a deleted file.
    */
   deleteFile(filePath: string): void {
-    this.db.prepare('DELETE FROM symbols WHERE file_path = ?').run(filePath);
-    this.db.prepare('DELETE FROM reexports WHERE file_path = ?').run(filePath);
+    if (this.cache instanceof FileCache) {
+      this.db.prepare('DELETE FROM symbols WHERE file_path = ?').run(filePath);
+      this.db.prepare('DELETE FROM reexports WHERE file_path = ?').run(filePath);
+    }
     this.cache.markDeleted(filePath);
     this.failures.delete(filePath);
   }
@@ -303,6 +318,9 @@ export class JambavanIndex {
     const terms = /^[\p{L}_$][\p{L}\p{M}\p{N}_$]*$/u.test(query.trim())
       ? [exactQuery] : queryTerms(query, true);
     if (terms.length === 0) return [];
+    if (this.cache instanceof PortableIndex) {
+      return this.cache.search(terms, limit, name => JambavanIndex.nameScore(name, exactQuery, terms));
+    }
 
     try {
       const exact = this.searchFts(terms, limit, exactQuery, 'AND');
@@ -361,6 +379,9 @@ export class JambavanIndex {
 
   /** All re-export directives across the project (for cross-file graph resolution). */
   getAllReExports(limit = 20000): ReExportRow[] {
+    if (this.cache instanceof PortableIndex) {
+      return this.cache.getAll().flatMap(f => f.reExports.map(e => ({ ...e, filePath: f.filePath }))).slice(0, limit);
+    }
     return (this.db.prepare('SELECT * FROM reexports LIMIT ?').all(limit) as {
       file_path: string; specifier: string; imported: string; exported: string;
     }[]).map(row => ({
@@ -373,6 +394,9 @@ export class JambavanIndex {
 
   /** All indexed symbols */
   getAllSymbols(limit = 5000): Symbol[] {
+    if (this.cache instanceof PortableIndex) {
+      return this.cache.getAll().sort((a, b) => a.filePath.localeCompare(b.filePath)).flatMap(f => f.symbols).slice(0, limit);
+    }
     return (this.db.prepare('SELECT * FROM symbols ORDER BY file_path, start_line LIMIT ?').all(limit) as any[])
       .map(row => ({
         name:       row.name       as string,
@@ -387,6 +411,7 @@ export class JambavanIndex {
 
   /** All symbols in a file */
   getFileSymbols(filePath: string): Symbol[] {
+    if (this.cache instanceof PortableIndex) return this.cache.symbols(filePath);
     return (this.db.prepare('SELECT * FROM symbols WHERE file_path = ?').all(filePath) as any[])
       .map(row => ({
         name:       row.name      as string,
@@ -400,6 +425,10 @@ export class JambavanIndex {
   }
 
   stats(): { files: ReturnType<FileCache['stats']>; symbols: number; failures: IndexFailure[] } {
+    if (this.cache instanceof PortableIndex) {
+      const symbols = this.cache.getAll().reduce((n, file) => n + file.symbols.length, 0);
+      return { files: this.cache.stats(), symbols, failures: [...this.failures.values()] };
+    }
     const row = this.db
       .prepare('SELECT COUNT(*) as count FROM symbols')
       .get() as { count: number };
@@ -451,6 +480,7 @@ export class JambavanIndex {
   }
 
   close(): void {
+    if (this.cache instanceof PortableIndex) return;
     this.cache.close();
     this.db.close();
   }

@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { ChildProcess, type spawn } from 'node:child_process';
 import * as assert from 'node:assert';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -191,8 +192,18 @@ test('startGuiServer: malformed percent-encoded node id -> 400, and server stays
   } finally { cleanup(); }
 });
 
-test('openBrowser: does not throw in headless env (smoke)', () => {
-  // openBrowser is best-effort; it swallows errors internally.
-  // Just assert it does not throw or propagate.
-  assert.doesNotThrow(() => openBrowser('http://127.0.0.1:9999'));
+test('openBrowser requests the platform launcher without starting a real browser', t => {
+  const child = new ChildProcess();
+  const unref = t.mock.method(child, 'unref', () => {});
+  const launch = t.mock.fn(() => child);
+  const url = 'http://localhost/example';
+  openBrowser(url, launch as typeof spawn);
+  const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
+  assert.deepStrictEqual(launch.mock.calls[0].arguments, [
+    command, process.platform === 'win32' ? ['', url] : [url],
+    { detached: true, stdio: 'ignore', shell: process.platform === 'win32' },
+  ]);
+  assert.strictEqual(unref.mock.callCount(), 1);
+  assert.doesNotThrow(() => child.emit('error', new Error('ENOENT')));
+  assert.doesNotThrow(() => openBrowser(url, () => { throw new Error('denied'); }));
 });

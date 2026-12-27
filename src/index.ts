@@ -69,7 +69,7 @@ if (args[0] === 'evaluate') {
 async function memoryCommand([action, value, label, flag, ...extra]: string[]): Promise<string> {
   const h = buildMemoryHandlers(loadConfig());
   if (action === 'search' && value?.trim() && (label === undefined || label === '--semantic') && flag === undefined && !extra.length) {
-    return h.jambavan_memory_read({ query: value, semantic: label === '--semantic' });
+    return h.jambavan_memory_read({ query: value });
   }
   if (action === 'get' && value && label === undefined) return h.jambavan_memory_read({ id: value });
   if (action === 'import' && value && label && (flag === undefined || flag === '--apply') && !extra.length) {
@@ -86,7 +86,7 @@ async function memoryCommand([action, value, label, flag, ...extra]: string[]): 
       format: value, source: label, text: Buffer.concat(chunks).toString('utf8'), apply: flag === '--apply',
     });
   }
-  throw new Error('Usage: jambavan memory search "query" [--semantic] | get <id> | import <codex|claude|cursor> <label> [--apply] | migrate [--root <path>] [--apply]');
+  throw new Error('Usage: jambavan memory search "query" | get <id> | import <codex|claude|cursor> <label> [--apply] | migrate [--root <path>] [--apply]');
 }
 
 if (args[0] === 'memory' && args[1] !== 'migrate') {
@@ -342,9 +342,8 @@ if (args[0] === 'badges') {
 
 if (args[0] === 'doctor') {
   const config = loadConfig();
-  const dbPath = path.join(config.indexDir, 'symbols.db');
   let indexStats: { files: number; symbols: number } | undefined;
-  if (fs.existsSync(dbPath)) {
+  if (JambavanIndex.exists(config.indexDir)) {
     const idx = new JambavanIndex(config);
     const stats = idx.stats();
     indexStats = { files: stats.files.totalFiles, symbols: stats.symbols };
@@ -406,7 +405,7 @@ Direct CLI commands
   jambavan evaluate --baseline <json> --jambavan <json> [--format json|markdown]
   jambavan bridge --to mempalace [--out <dir>] [--scope <scope>]
   jambavan bridge --from mempalace [--in <dir>]
-  jambavan memory search "query" [--semantic]
+  jambavan memory search "query"
   jambavan memory get <id>
   jambavan memory import <codex|claude|cursor> <label> [--apply] < session.jsonl
   jambavan memory migrate [--root <path>] [--apply]
@@ -445,7 +444,8 @@ Environment:
   JAMBAVAN_ROOT=<path>         Override project root (default: auto-detected)
   JAMBAVAN_SCOPE=<slug>        Clone-independent shared memory scope (lowercase letters, numbers, hyphens)
   JAMBAVAN_TOKEN_BUDGET=<n>    Max tokens in jambavan_context results (default: 8000)
-  JAMBAVAN_EMBED_MODEL=<model>  Enable --semantic with the local Ollama service\n  JAMBAVAN_MEMORY_HOME=<path>  Root-independent memory archive (default: ~/.jambavan/memory)
+  JAMBAVAN_EMBED_MODEL=<model>  Add loopback Ollama scoring to explicit memory queries
+  JAMBAVAN_MEMORY_HOME=<path>  Root-independent memory archive (default: ~/.jambavan/memory)
   JAMBAVAN_DEV_MODE=<level>    Default Vibhishana Niti level: lite | full | ultra (default: full)
   JAMBAVAN_ALLOW_WRITE=1       Advertise write_file, patch_file, and jambavan_compress_prompt
   JAMBAVAN_ALLOW_BASH=1        Advertise bash

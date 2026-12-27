@@ -15,12 +15,12 @@ printf "${BOLD}Jambavan install${RESET}\n\n"
 
 # --- Node version check -------------------------------------------------------
 if ! command -v node >/dev/null 2>&1; then
-  echo "Node.js 22.16+ on 22.x or 24 through 26 is required. Install it from https://nodejs.org and re-run." >&2
+  echo "Node.js 20 through 26 is required. Install it from https://nodejs.org and re-run." >&2
   exit 1
 fi
-IFS=. read -r node_major node_minor _ <<< "$(node -p "process.versions.node")"
-if [ "$node_major" -lt 22 ] || [ "$node_major" -eq 23 ] || { [ "$node_major" -eq 22 ] && [ "$node_minor" -lt 16 ]; } || [ "$node_major" -ge 27 ]; then
-  echo "Node.js 22.16+ on 22.x or 24 through 26 is required (found $(node -v)). Install a supported version and re-run." >&2
+IFS=. read -r node_major _ <<< "$(node -p "process.versions.node")"
+if [ "$node_major" -lt 20 ] || [ "$node_major" -ge 27 ]; then
+  echo "Node.js 20 through 26 is required (found $(node -v)). Install a supported version and re-run." >&2
   exit 1
 fi
 ok "Node $(node -v)"

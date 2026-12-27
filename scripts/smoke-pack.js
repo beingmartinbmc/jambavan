@@ -56,6 +56,8 @@ async function main() {
         };
         assert.ok((await call('jambavan_doctor')).includes(root + ' (source: ' + mode + ')'));
 
+        await call('jambavan_memory_store', { title: 'Note', body: 'automobile' });
+        assert.match(await call('jambavan_memory_read', { query: 'car' }), /automobile/);
         const context = await call('jambavan_context', { query: 'invoice total' });
         assert.match(context, /computeInvoiceTotal/);
         assert.match(context, /invoice rounding/);

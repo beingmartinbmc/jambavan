@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
+import { SQLite } from '../src/index/sqlite';
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
@@ -182,7 +182,7 @@ test('JambavanIndex: a failed replacement rolls back partial symbol writes', asy
   } finally { idx.close(); cleanup(); }
 });
 
-test('JambavanIndex: reopening an existing DB back-fills the FTS index (migration path)', async () => {
+test('JambavanIndex: reopening an existing DB back-fills the FTS index (migration path)', { skip: !SQLite }, async () => {
   const { config, root, cleanup } = mkTempConfig();
   try {
     writeSrc(root, 'a.ts', 'export function preExisting() { return 1; }');
@@ -191,7 +191,7 @@ test('JambavanIndex: reopening an existing DB back-fills the FTS index (migratio
     idx1.close();
 
     // Simulate a pre-FTS5 database: drop the fts table/triggers, leaving plain symbols rows.
-    const raw = new DatabaseSync(path.join(config.indexDir, 'symbols.db'));
+    const raw = new SQLite!(path.join(config.indexDir, 'symbols.db'));
     raw.exec('DROP TRIGGER IF EXISTS symbols_ai; DROP TRIGGER IF EXISTS symbols_ad; DROP TRIGGER IF EXISTS symbols_au; DROP TABLE IF EXISTS symbols_fts;');
     raw.close();
 
@@ -225,14 +225,14 @@ test('identifier words rank before prose, survive reopening and follow increment
   } finally { idx.close(); cleanup(); }
 });
 
-test('migrates the pre-v3 symbols table and backfills identifier words without a rescan', async () => {
+test('migrates the pre-v3 symbols table and backfills identifier words without a rescan', { skip: !SQLite }, async () => {
   const { config, root, cleanup } = mkTempConfig();
   let idx = new JambavanIndex(config);
   try {
     writeSrc(root, 'a.ts', 'export function handleBillingDispute() {}');
     await idx.index();
     idx.close();
-    const db = new DatabaseSync(path.join(config.indexDir, 'symbols.db'));
+    const db = new SQLite!(path.join(config.indexDir, 'symbols.db'));
     db.exec('DROP TRIGGER symbols_ai; DROP TRIGGER symbols_ad; DROP TRIGGER symbols_au; DROP TABLE symbols_fts; ALTER TABLE symbols DROP COLUMN words;');
     db.close();
     idx = new JambavanIndex(config);
@@ -255,4 +255,31 @@ test('a watcher error stops live updates without terminating the host and permit
     assert.equal(watcher.getStatus().error, undefined);
     assert.ok(watcher.getStatus().running);
   } finally { watcher.stop(); idx.close(); cleanup(); }
+});
+
+test('portable cache supports warm scans, search, removal and recovery from interrupted writes', async t => {
+  const { PortableIndex, portableDir } = await import('../src/index/portable');
+  const { config, root, cleanup } = mkTempConfig();
+  t.after(cleanup);
+  const filePath = path.join(root, 'retry.ts');
+  const content = 'export function handleHTTPRetry() {}';
+  writeSrc(root, 'retry.ts', content);
+  const idx = new PortableIndex(config.indexDir);
+  assert.ok(idx.isStale(filePath));
+  const parsed = { filePath, language: 'typescript', reExports: [], symbols: [
+    { type: 'function' as const, name: 'handleHTTPRetry', startLine: 1, endLine: 1, content, filePath },
+  ] };
+  idx.replace(parsed);
+  assert.equal(idx.isStale(filePath), false);
+  const dir = path.join(config.indexDir, portableDir);
+  fs.writeFileSync(path.join(dir, 'bad.json'), 'truncated');
+  const warm = new PortableIndex(config.indexDir);
+  assert.equal(warm.stats().totalFiles, 1);
+  assert.deepEqual(warm.getAll()[0].symbols, parsed.symbols);
+  assert.deepEqual(warm.symbols(filePath), parsed.symbols);
+  assert.equal(warm.search(['http', 'retry'], 1, () => 50)[0]?.symbol.name, 'handleHTTPRetry');
+  fs.appendFileSync(filePath, '\n');
+  assert.ok(warm.isStale(filePath));
+  warm.markDeleted(filePath);
+  assert.equal(new PortableIndex(config.indexDir).stats().totalFiles, 0);
 });

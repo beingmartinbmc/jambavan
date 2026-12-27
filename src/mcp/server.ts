@@ -27,8 +27,6 @@ import {
   type Tool,
 } from '@modelcontextprotocol/sdk/types.js';
 import { fileURLToPath } from 'url';
-import * as fs from 'fs';
-import * as path from 'path';
 
 import pkg from '../../package.json';
 import {
@@ -360,7 +358,7 @@ function ensureIndex(): JambavanIndex {
 }
 
 function loadExistingIndex(): JambavanIndex | undefined {
-  if (!jambavanIndex && fs.existsSync(path.join(config.indexDir, 'symbols.db'))) {
+  if (!jambavanIndex && JambavanIndex.exists(config.indexDir)) {
     jambavanIndex = new JambavanIndex(config);
   }
   return jambavanIndex;

@@ -5,7 +5,7 @@
  * "Jaamvant didn't ask Hanuman to re-learn what he already knew."
  */
 
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -20,7 +20,7 @@ export interface CachedFile {
 export class FileCache {
   private db: DatabaseSync;
 
-  constructor(indexDir: string) {
+  constructor(indexDir: string, DatabaseSync: typeof import('node:sqlite').DatabaseSync) {
     fs.mkdirSync(indexDir, { recursive: true });
     this.db = new DatabaseSync(path.join(indexDir, 'file-cache.db'));
     // Faster, safe-enough durability for a rebuildable cache (WAL + relaxed fsync).

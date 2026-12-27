@@ -11,6 +11,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { SQLite } from '../index/sqlite';
 import { ASTParser } from '../index/ast-parser';
 import type { JambavanConfig } from '../config/jambavan.config';
 import { projectScope, redactForSharing } from './jambavan';
@@ -100,6 +101,7 @@ export function doctorReport(config: JambavanConfig, ctx: DoctorContext): string
   const sections: string[][] = [
     checkRoot(config),
     checkParsers(),
+    [`Retrieval:        ${SQLite ? 'SQLite FTS5' : 'portable file index'} + offline semantic memory reranking`],
     checkGates(ctx),
     [`Memory scope:     ${config.rootSource === 'cwd-fallback' ? 'global' : projectScope(config)}`],
     [`Token budget:     ${config.contextTokenBudget} tokens`],

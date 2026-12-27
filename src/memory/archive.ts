@@ -161,7 +161,7 @@ export class MemoryArchive {
 
   search(query: string, opts: MemoryFilter & { scope?: string; limit?: number } = {}) {
     const docs = this.list(opts.scope, opts);
-    return searchMemoryDocs(query, docs, opts.limit ?? 10);
+    return searchMemoryDocs(query, docs, opts.limit ?? 10, this.config.memoryDir);
   }
 
   legacyCount(): number {

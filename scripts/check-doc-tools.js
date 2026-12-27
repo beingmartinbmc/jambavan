@@ -74,7 +74,7 @@ if (missingPluginClaims.length) {
 
 // --- 6. Keep release and MCP Registry metadata aligned ---
 const expectedMcpName = 'io.github.beingmartinbmc/jambavan';
-const expectedNodeRange = '^22.16.0 || >=24 <27';
+const expectedNodeRange = '>=20 <27';
 const versions = [
   ['package-lock.json', packageLock.version],
   ['package-lock.json root package', packageLock.packages?.['']?.version],

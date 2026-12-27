@@ -12,7 +12,7 @@ Suppose a previous session changed how invoices are rounded. Ask your next agent
 
 ## Get started
 
-Use **Node 24** for the same runtime as the release job. The package supports `Node ^22.16.0 || >=24 <27`. Jambavan uses Node’s built-in SQLite with FTS5. Tree-sitter grammars provide native parsing.
+Use **Node 24** for the same runtime as the release job. The package supports `Node >=20 <27`. Jambavan uses the built-in SQLite index when FTS5 is available. Other builds use a persistent per-file index with slower linear code searches. Both support offline semantic memory search.
 
 Check the published version and run a health check inside your repository.
 
@@ -120,19 +120,26 @@ Imported turns belong to the `sessions` collection. Look them up by source, host
 
 ## Search by meaning
 
-Default search works offline. It uses Unicode-aware BM25 for memories and SQLite FTS5 for code. Identifier splitting lets a query like `invoice total` match `computeInvoiceTotal`. Exact symbol names remain useful when you know them.
+**Every memory search uses semantic retrieval and reranking.** The npm package includes a 7.9 MB quantized [Potion Base 8M](https://huggingface.co/minishlab/potion-base-8M) model. It works on the first query without an API key, a model server or another download. The model is trained for English. Keyword matching also handles Unicode and split identifiers.
 
-For paraphrases, you can opt into a locally installed [Ollama embedding model](https://docs.ollama.com/api/embed). With a local model already available and Ollama running, put its name in the MCP server environment and request semantic search for that query.
-
-```sh
-JAMBAVAN_EMBED_MODEL=embeddinggemma npx -y jambavan memory search "payment discrepancy" --semantic
-```
+Try a search that uses different words from the note.
 
 ```text
-jambavan_memory_read {"query":"payment discrepancy","semantic":true,"collection":"decisions"}
+jambavan_memory_store {"title":"Note","body":"automobile","tags":["example"]}
+jambavan_memory_read {"query":"car","tag":"example"}
 ```
 
-With both options enabled, Jambavan sends the query and filtered memory text to `127.0.0.1:11434/api/embed`. Use a local model and a service you trust. Jambavan does not download models. The keyword ranking covers all filtered memories. The vector ranking covers the newest 512 and up to 4,000 characters per input. Reciprocal rank fusion combines the two lists. The process caches vectors for unchanged text. If embeddings fail, the result explains that it used keyword matches.
+Jambavan filters the archive before ranking. It takes candidates from both BM25 and vector similarity, then scores how well individual query terms match the candidate text. Exact titles receive a boost. Project memory in `jambavan_context` and failure searches use this same offline ranking. Code lookup uses symbol names, identifier words, source text and graph neighbors.
+
+On Node builds with SQLite FTS5, `.vectors.db` in the memory directory caches vectors against document IDs and content digests. A change to the text or model invalidates the cached vector. Markdown remains the source of truth. The built-in model considers all filtered notes, up to the first 1,024 word pieces of each. BM25 covers the full text.
+
+### Add a larger local model
+
+If you already run [Ollama](https://docs.ollama.com/api/embed), set `JAMBAVAN_EMBED_MODEL` to add its scores to explicit memory queries. The CLI and MCP use it automatically. This sends the query and up to 4,000 characters per record from the newest 512 filtered memories to `127.0.0.1:11434/api/embed`. Use only a trusted local service and model. Automatic context stays in process. When Ollama is unavailable, Jambavan reports the failure and continues with the built-in ranking.
+
+```sh
+JAMBAVAN_EMBED_MODEL=all-minilm npx -y jambavan memory search "payment discrepancy"
+```
 
 Already use MemPalace? Set `provider: "mempalace"` or `provider: "all"` on a memory read. The optional adapter launches `mempalace-mcp` only when requested. The combined view keeps the providers separate. See [memory and interchange](https://github.com/beingmartinbmc/jambavan/blob/main/docs/memory.md).
 
@@ -141,10 +148,10 @@ Already use MemPalace? Set `provider: "mempalace"` or `provider: "all"` on a mem
 | Project | What it offers | What Jambavan 3 covers |
 | --- | --- | --- |
 | [MemPalace](https://github.com/MemPalace/mempalace) | Verbatim recall, semantic search and a knowledge graph for changing facts | Explicit MemPalace reads, project notes, replacement history and a symbol graph for code |
-| [Mem0](https://docs.mem0.ai/open-source/overview) | Configurable extraction, vector stores and rerankers for applications | Explicit writes, local filters and optional hybrid ranking for coding agents |
+| [Mem0](https://docs.mem0.ai/open-source/overview) | Configurable extraction, vector stores and rerankers for applications | Explicit writes, local filters and automatic hybrid ranking for coding agents |
 | [Hugging Face Funes](https://huggingface.co/blog/funes) | Automatic session indexing, local embeddings and optional dataset sync | Selected JSONL imports with source labels and line numbers, plus local Markdown handoffs |
 
-Jambavan does not run automatic fact extraction with a language model, synchronize a hosted dataset or install chat capture hooks. These are feature comparisons. Retrieval quality depends on the corpus, queries and model.
+Jambavan does not run automatic fact extraction with a language model, synchronize a hosted dataset or install chat capture hooks. On our [48-query retrieval check](https://github.com/beingmartinbmc/jambavan/blob/main/scripts/retrieval/README.md), the expected note ranked first for 24 queries with keyword matching alone, 32 with Jambavan’s built-in ranking and 40 with local MiniLM added. MemPalace scored 36, Mem0 scored 42 and Funes scored 44. This small synthetic test helped select the model. It does not establish a general ranking.
 
 ## Inspect a change
 
@@ -196,7 +203,7 @@ Set variables in the server's launch environment. Jambavan does not automaticall
 | `JAMBAVAN_SCOPE` | Derive a scope from Git identity or the project path. Set a lowercase slug to share a scope deliberately. |
 | `JAMBAVAN_MEMORY_HOME` | `~/.jambavan/memory`. Use separate directories to isolate unrelated archives. |
 | `JAMBAVAN_TOKEN_BUDGET` | 8,000 estimated tokens for code context, including related memories. |
-| `JAMBAVAN_EMBED_MODEL` | Unset. Enables an explicit semantic query against local Ollama. |
+| `JAMBAVAN_EMBED_MODEL` | Unset. Adds loopback Ollama scoring to explicit memory searches. |
 | `JAMBAVAN_ALLOW_WRITE` | Set to `1` for `write_file`, `patch_file` and `jambavan_compress_prompt`. |
 | `JAMBAVAN_ALLOW_BASH` | Set to `1` to allow `bash` commands with the server user's privileges. |
 | `JAMBAVAN_MAX_READ_BYTES` | 5 MiB per `read_file` call. |
@@ -215,7 +222,7 @@ Set `JAMBAVAN_LEGACY_TOOLS=1` if a host still needs the 20-tool catalog. It rest
 ## Troubleshooting
 
 - **The editor cannot find Node.** Use the absolute path from `command -v node` as `command` and the absolute path to `dist/index.js` as the only argument, or add the Node bin directory to the MCP server's `PATH`.
-- **SQLite reports missing FTS5.** Use an official Node 24 build and check the Node binary selected by the editor.
+- **Doctor reports a portable file index.** Code searches scan cached symbols. For larger repositories use an official Node 24 build with SQLite FTS5 and reconnect the editor.
 - **A legacy watcher stopped.** Inspect `jambavan_watch {"action":"status"}`. Code queries resume incremental scans when the watcher is offline.
 - **Search looks empty.** Check the active root and scope, then check `jambavan_memory_read {"status":true}`. Use `jambavan_memory_read` with an ID to inspect a retired note.
 
@@ -229,6 +236,8 @@ npm run build
 node dist/index.js doctor
 ```
 
+The first source build fetches two pinned files from Hugging Face, verifies their SHA-256 checksums and builds the model locally. For a disconnected build, [prepare the model](./assets/MODEL.md) from those files first.
+
 Configure your host to launch `node` with the absolute path to the built `dist/index.js`, then restart it. For example, `codex mcp add jambavan -- node /absolute/path/to/jambavan/dist/index.js`. Use `node dist/index.js` in place of `npx -y jambavan` for local CLI commands.
 
 ```sh
@@ -238,8 +247,11 @@ npm run installer-check
 npm test
 npm run coverage
 npm run smoke:pack
+npm run bench:retrieval
 ```
 
-The smoke test packs the project, installs it in a temporary directory and exercises the installed CLI and MCP protocol. It needs registry access. See [Contributing](https://github.com/beingmartinbmc/jambavan/blob/main/CONTRIBUTING.md) for release checks.
+With the corresponding CLIs installed, run `npm run smoke:clients` to test their MCP connections in disposable profiles. To run one client use `npm run smoke:clients -- codex`, `claude` or `cursor`. The check uses the Codex app server, Claude Code’s control protocol and Cursor Agent’s MCP commands. It opens no chat turn.
+
+The package smoke test packs the project, installs it in a temporary directory and exercises the installed CLI and MCP protocol. It needs registry access. See [Contributing](https://github.com/beingmartinbmc/jambavan/blob/main/CONTRIBUTING.md) for release checks.
 
 [MIT license](./LICENSE)

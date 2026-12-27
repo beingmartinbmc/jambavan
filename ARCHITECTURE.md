@@ -129,7 +129,7 @@ silently degrade into a delete.
 | Tool | Purpose |
 |---|---|
 | `jambavan_memory_store` | Persist an OKF Markdown document in the global archive; accepts optional scope and collection |
-| `jambavan_memory_read` | One read path: `id` fetches one document, `query` runs BM25 search, neither recalls the most recent. Local by default; optional explicit `mempalace` or sectioned `all` provider |
+| `jambavan_memory_read` | One read path: `id` fetches one document, `query` runs hybrid search, neither recalls the most recent. Local by default; optional explicit `mempalace` or sectioned `all` provider |
 | `jambavan_memory_mine_session` | Deterministically mine durable items from required `text` |
 | `jambavan_memory_forget` | `mode: invalidate` (default) marks a memory superseded and keeps history; `mode: delete` permanently removes it, or wipes a scope with `delete_scope`. The default is deliberately the reversible one, so a caller that omits `mode` cannot destroy a document |
 | `jambavan_memory_status` | Local scope/collection counts by default; optional explicit MemPalace taxonomy/status |
@@ -292,6 +292,7 @@ src/
 ├── index/
 │   ├── indexer.ts            # SQLite symbol index, FTS5/LIKE search, full/incremental indexing
 │   ├── ast-parser.ts         # Symbol extractor (tree-sitter + regex fallback)
+│   ├── portable.ts           # Per-file fallback on Node builds without FTS5
 │   ├── file-cache.ts         # SQLite: file hash → indexed state (incremental)
 │   ├── watcher.ts            # Node fs.watch and per-path coalescing
 │   └── test-map.ts           # Heuristically associates symbols/files with test references
@@ -410,14 +411,19 @@ jambavan_memory_read { "query": "graphql rationale", "scope": "my-project" }
   ├─ Load global docs plus eligible read-only legacy docs
   ├─ Filter by project scope, collection, source, tag and type
   ├─ Build BM25 corpus (title x3, tags x2, description x2, collection x2, source x1, body x1)
-  └─ Rank and return top-k
+  ├─ Retrieve candidates by BM25 and pooled vector similarity
+  └─ Rerank by query token coverage, exact title and combined scores
 ```
 
 Project scope identity is derived in this order: validated `JAMBAVAN_SCOPE`; normalized Git remote path plus the initial commit; initial commit plus repository basename when no remote exists; or the historical absolute-path hash for a non-Git directory. Only a sanitized basename and digest appear in the scope. Raw remotes, credentials, and absolute paths are never project identifiers.
 
 When the default global archive is active, `MemoryArchive` can read an active repository's legacy `.jambavan/memory` store without changing it. Legacy `general` and old path-derived project scopes are remapped in memory to the active project scope; explicitly named alternative scopes remain unchanged. Global documents win exact-content deduplication. `jambavan memory migrate` performs the same remap as a preflighted copy, aborts all writes on target ID/title conflicts, preserves invalidated documents and temporal metadata, never deletes the source, and records a path-hashed marker so diagnostics can detect later source changes.
 
-Explicit `semantic: true` queries with `JAMBAVAN_EMBED_MODEL` combine BM25 and local Ollama similarity ranks using reciprocal rank fusion. The service receives only the query and text from filtered local documents. Vectors are cached in memory. The default and automatic context paths remain lexical.
+The source build verifies and quantizes [Potion Base 8M](./assets/MODEL.md). Each query splits identifiers, looks up WordPiece vectors and normalizes their sum. The model uses at most 128 query pieces and 1,024 document pieces from the first 16,000 characters. The reranker compares up to 32 query pieces with the first 256 pieces of each candidate, averaging the strongest match per query piece. It reranks the union of the best keyword and vector candidates from each list, with a pool size of `max(32, 2 × limit)` per list. These scores are ranking signals, not probabilities.
+
+SQLite stores reusable built-in vectors in `<memoryDir>/.vectors.db`. A cache miss, lock or corrupt cache triggers local computation. Node builds without FTS5 skip this cache and keep their code indexes in `.jambavan/portable-v1/`, separately from existing SQLite files. Both paths use the same archive filters and offline ranking.
+
+With `JAMBAVAN_EMBED_MODEL` configured, explicit local memory queries add loopback Ollama similarities for up to 512 recent filtered documents. Each input is limited to 4,000 characters and the overall request budget is 15 seconds. The process caches Ollama vectors by model and text. Invalid responses fall back to offline ranking with a warning. Automatic context never sends text to Ollama.
 
 `jambavan_session_handoff` accepts selected JSONL exports with an explicit host format and source. `SessionTurn` records preserve source and line identity, skip exact replays and stay out of startup summaries and handoff exports.
 

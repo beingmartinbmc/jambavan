@@ -10,7 +10,7 @@ With a repository root, the default scope is derived without exposing its raw re
 
 ## Project recall in 3.0
 
-Search and recent reads default to the current project, or `global` without a project. For an explicit cross-project lookup use `scope: "*"`. Use `jambavan_memory_read` with `status: true` to inspect scope counts or `type: "FailureRecord"` to find failed attempts. Local tag, type and source filters apply before ranking. The [README](../README.md) describes optional semantic ranking and JSONL session imports.
+Search and recent reads default to the current project, or `global` without a project. For an explicit cross-project lookup use `scope: "*"`. Use `jambavan_memory_read` with `status: true` to inspect scope counts or `type: "FailureRecord"` to find failed attempts. Local tag, type and source filters apply before ranking. The [README](../README.md) describes automatic semantic ranking and JSONL session imports.
 
 ## Migrating a pre-global archive
 
@@ -38,7 +38,7 @@ Install the official package separately (Jambavan does not install it):
 uv tool install mempalace==3.5.0
 ```
 
-Then opt in per call. Jambavan maps `scope → wing` and `collection → room`; `provider: "all"` keeps BM25 and vector results in separate sections rather than comparing their scores.
+Then opt in per call. Jambavan maps `scope → wing` and `collection → room`; `provider: "all"` shows the two providers in separate sections.
 
 ```text
 jambavan_memory_read { "query": "release decision", "provider": "mempalace", "scope": "project", "collection": "decisions" }

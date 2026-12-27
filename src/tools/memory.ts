@@ -3,7 +3,7 @@
  *
  * Advertised MCP tools (2.0 consolidated eight tools into five):
  *   jambavan_memory_store        — persist a memory as an OKF concept document
- *   jambavan_memory_read         — get by ID, BM25 search, or recall recent
+ *   jambavan_memory_read         — get by ID, hybrid semantic and keyword search, or recall recent
  *   jambavan_memory_forget       — invalidate (keep history) or delete
  *   jambavan_memory_mine_session — mine durable facts from a transcript/log text
  *   jambavan_memory_status       — active-memory statistics by scope
@@ -15,7 +15,7 @@
 import { importTranscript, transcriptFormats } from '../memory/transcript';
 import { redactForSharing } from './jambavan';
 import { terms } from '../context/terms';
-import { hybridSearch } from '../memory/semantic';
+import { queryMemories } from '../memory/ollama';
 import { MemoryArchive } from '../memory/archive';
 import type { JambavanConfig } from '../config/jambavan.config';
 import { isUnsafeFallbackRoot } from '../config/jambavan.config';
@@ -72,10 +72,9 @@ export const MEMORY_TOOL_DEFS = [
       properties: {
         status: { type: 'boolean', description: 'Show counts by scope and collection instead of reading documents.' },
         id: { type: 'string', description: 'Fetch one memory by OKF concept ID, e.g. "project/why-graphql".' },
-        query: { type: 'string', description: 'BM25 search query. Ignored when id is set.' },
+        query: { type: 'string', description: 'Hybrid semantic and keyword search query. Ignored when id is set.' },
         scope: { type: 'string', description: 'Defaults to the active project or global when unbound. Use * for all scopes.' },
         collection: { type: 'string', description: 'Restrict to one logical collection.' },
-        semantic: { type: 'boolean', description: 'For local queries, combine keyword search with loopback Ollama embeddings when JAMBAVAN_EMBED_MODEL is set.' },
         tag: { type: 'string', description: 'Require this exact local tag.' },
         type: { type: 'string', description: 'Local memory type, e.g. Decision.' },
         source: { type: 'string', description: 'Exact local source label.' },
@@ -217,9 +216,7 @@ export function buildMemoryHandlers(config: JambavanConfig, mempalace = new MemP
       const { scope, collection } = options;
       const limit = boundedInt(input['limit'], { min: 1, max: 100, fallback: 10 });
       const { results, warning } = provider === 'mempalace' ? { results: [], warning: '' }
-        : input['semantic'] === true
-          ? await hybridSearch(query, archive().list(scope, options), limit)
-          : { results: archive().search(query, { ...options, limit }), warning: '' };
+        : await queryMemories(query, archive().list(scope, options), limit, config.memoryDir);
       const keywords = terms(query, true);
       const matches = provider === 'mempalace' ? '' : results.length === 0 ? `No memories found for: "${query}"` : results.map(({ doc, score }) => {
         const body = doc.body.trim();

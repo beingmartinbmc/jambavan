@@ -154,7 +154,7 @@ Both are built on the writable side of `MemoryArchive` — a failure record is a
 |---|---|
 | `jambavan_review_pack` | Diff the current branch vs a base ref, intersect added/changed line ranges with indexed symbols, then report callers, heuristic path/name-based test references, debt, and failure risk. Optional `include_worktree` adds staged, unstaged, and untracked changes. |
 
-Pure composition — no new subsystem. The MCP entry point refreshes the index before review. Use `mode="impact"` for caller traversal. The CLI wrapper `jambavan review-pack --format json` reuses the same primitives and emits `{ base, touchedCount, analyzedCount, truncated, files, rinMarkers, failures }` for CI/PR comments; `rinMarkers` is filtered to touched files only.
+Pure composition — no new subsystem. The MCP entry point refreshes the index before review. Use `mode="impact"` for caller traversal. The CLI wrapper `jambavan review-pack --format json` reuses the same primitives and emits `{ base, touchedCount, analyzedCount, truncated, files, rinMarkers, failures }` for the optional Actions summary; `rinMarkers` is filtered to touched files only.
 
 ### Awaken
 
@@ -332,7 +332,7 @@ src/
 │   ├── vibhaajan.ts         # decompose_task prompt — parallel decomposition protocol
 │   ├── doctor.ts            # jambavan_doctor — environment/config health check
 │   ├── review-pack.ts       # jambavan_review_pack — touched symbols/callers/tests/failures/risk
-│   ├── review-pack-json.ts  # `jambavan review-pack --format json` — CI/PR-comment schema
+│   ├── review-pack-json.ts  # `jambavan review-pack --format json` — review summary schema
 │   ├── html-handoff.ts      # `jambavan html-handoff` — self-contained browser handoff report
 │   ├── memory-bridge.ts     # `jambavan bridge` CLI — Jambavan <-> MemPalace markdown conversion
 │   ├── pr-handoff.ts        # `jambavan handoff` CLI — inject handoff card into a PR template

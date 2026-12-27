@@ -151,6 +151,9 @@ test('release and reusable review workflows keep version inputs and checks safe'
   assert.match(ci, /node-version: \['20\.19\.0', 20, '22\.14\.0', 22, 24, 26\]/);
   assert.match(ci, /shell: powershell/);
   assert.match(ci, /PSVersionTable\.PSVersion\.Major/);
+  assert.match(review, /^  workflow_call:$/m);
+  assert.match(review, /GITHUB_STEP_SUMMARY/);
+  assert.doesNotMatch(review, /^  pull_request:|pull-requests: write|createComment|updateComment|github-script@/m);
   assert.match(review, /^\s{6}package_version:$/m);
   assert.match(review, /PACKAGE_VERSION: \$\{\{ inputs\.package_version \|\| 'latest' \}\}/);
   assert.match(review, /Invalid package_version: \$PACKAGE_VERSION/);

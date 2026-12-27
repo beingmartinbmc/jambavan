@@ -1,14 +1,13 @@
 name: Jambavan PR Review
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
   workflow_call:
     inputs:
       base_ref:
         type: string
         default: main
       pr_number:
+        description: Accepted for older callers. No comment is posted.
         type: number
         default: 0
       package_version:
@@ -18,22 +17,22 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
 
-      - name: Run published jambavan review pack
-        id: pack
+      - name: Summarize review in GitHub Actions
+        shell: bash
         run: |
           if [[ ! "$PACKAGE_VERSION" =~ ^(latest|[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?)$ ]]; then
             echo "Invalid package_version: $PACKAGE_VERSION" >&2
@@ -43,137 +42,13 @@ jobs:
             --base "origin/$BASE_REF" \
             --format json \
             --max-files 200 \
-            > /tmp/review-pack.json
+            | jq -er '
+                [.files[].symbols[]] as $symbols |
+                [$symbols[] | select((.testAssociations // .tests // []) | length > 0)] as $linked |
+                "- Changed files analyzed — \(.analyzedCount) of \(.touchedCount)",
+                "- Changed symbols with a linked test — \($linked | length) of \($symbols | length)"
+              ' >> "$GITHUB_STEP_SUMMARY"
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref || inputs.base_ref }}
           PACKAGE_VERSION: ${{ inputs.package_version || 'latest' }}
           JAMBAVAN_ROOT: ${{ github.workspace }}
-
-      - name: Post or update PR comment
-        if: >-
-          github.actor != 'dependabot[bot]' &&
-          (
-            (github.event.pull_request.number > 0 && github.event.pull_request.head.repo.full_name == github.repository) ||
-            (!github.event.pull_request.number && inputs.pr_number > 0)
-          )
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
-        env:
-          BASE_REF: ${{ github.event.pull_request.base.ref || inputs.base_ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
-        with:
-          script: |
-            const fs = require('fs');
-            const MARKER = '<!-- jambavan-review -->';
-            const baseRef = process.env.BASE_REF;
-            const prNumber = Number(process.env.PR_NUMBER);
-            let raw;
-            try {
-              raw = fs.readFileSync('/tmp/review-pack.json', 'utf8');
-            } catch (err) {
-              core.setFailed(`Review pack output missing at /tmp/review-pack.json — the review-pack step did not produce a file. ${err.message}`);
-              return;
-            }
-            let pack;
-            try {
-              pack = JSON.parse(raw);
-            } catch (err) {
-              core.setFailed(`Review pack output is not valid JSON: ${err.message}\n--- first 500 chars ---\n${raw.slice(0, 500)}`);
-              return;
-            }
-
-            const body = buildComment(pack, baseRef);
-
-            const { data: comments } = await github.rest.issues.listComments({
-              owner: context.repo.owner,
-              repo:  context.repo.repo,
-              issue_number: prNumber,
-            });
-
-            const existing = comments.find(c => c.body && c.body.includes(MARKER));
-
-            if (existing) {
-              await github.rest.issues.updateComment({
-                owner:      context.repo.owner,
-                repo:       context.repo.repo,
-                comment_id: existing.id,
-                body,
-              });
-            } else {
-              await github.rest.issues.createComment({
-                owner:       context.repo.owner,
-                repo:        context.repo.repo,
-                issue_number: prNumber,
-                body,
-              });
-            }
-
-            function buildComment(pack, baseRef) {
-              const touched = pack.touchedCount ?? 0;
-              const analyzed = pack.analyzedCount ?? pack.files?.length ?? 0;
-              const fileSummary = pack.truncated
-                ? `${touched} (analyzed ${analyzed})`
-                : `${touched}`;
-              const lines = [
-                MARKER,
-                '## 🐻 Jambavan Review Pack',
-                '',
-                `**Base:** \`${pack.base || baseRef}\`  ·  **Touched files:** ${fileSummary}`,
-                '',
-              ];
-
-              if (pack.files && pack.files.length > 0) {
-                lines.push('### Blast Radius');
-                for (const f of pack.files) {
-                  lines.push(`<details><summary><b>${f.status} ${f.path}</b>${f.risks?.length ? ' ⚠️' : ''}</summary>`);
-                  lines.push('');
-                  if (f.symbols?.length) {
-                    for (const sym of f.symbols) {
-                      lines.push(`- **\`${sym.name}\`** (${sym.type}${sym.deleted ? ', deleted' : ''}, L${sym.startLine})`);
-                      if (sym.callers?.length) {
-                        lines.push(`  - Callers: ${sym.callers.slice(0, 5).join(', ')}${sym.callers.length > 5 ? ` +${sym.callers.length - 5} more` : ''}`);
-                      }
-                      const testAssociations = sym.testAssociations || sym.tests || [];
-                      if (testAssociations.length) {
-                        lines.push(`  - Test associations/references: ${testAssociations.join(', ')}`);
-                      }
-                    }
-                  } else {
-                    lines.push('_No indexed symbols_');
-                  }
-                  if (f.risks?.length) {
-                    lines.push('');
-                    lines.push(`**⚠ Risks:** ${f.risks.join('; ')}`);
-                  }
-                  lines.push('</details>');
-                  lines.push('');
-                }
-              }
-
-              if (pack.rinMarkers?.length) {
-                lines.push('### Rin Debt Touched');
-                for (const m of pack.rinMarkers) {
-                  lines.push(`- \`${m.file}:${m.line}\`: ${m.comment}${m.hasUpgrade ? '' : ' _(no upgrade trigger)_'}`);
-                }
-                lines.push('');
-              }
-
-              if (pack.failures?.length) {
-                lines.push('### Failure Memory');
-                for (const f of pack.failures) {
-                  lines.push(`- **${f.title}** — ${f.status}`);
-                }
-                lines.push('');
-              }
-
-              if (pack.warnings?.length) {
-                lines.push('### Analysis Warnings');
-                for (const warning of pack.warnings) {
-                  lines.push(`- ${warning}`);
-                }
-                lines.push('');
-              }
-
-              lines.push('---');
-              lines.push(`<sub>Analyzed by [Jambavan](https://github.com/beingmartinbmc/jambavan) · local-first MCP memory for coding agents · no LLM calls · no telemetry</sub>`);
-              return lines.join('\n');
-            }

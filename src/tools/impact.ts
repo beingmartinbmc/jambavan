@@ -14,7 +14,7 @@ export const IMPACT_TOOL_DEFS = [{
   description: [
     'Analyze changed symbols against inbound extracted graph edges and test associations/references.',
     'Reports bounded transitive callers, test associations/references, and explicit graph incompleteness.',
-    'Use before a risky refactor or PR review; call jambavan_index first.',
+    'Use before a risky refactor or PR review.',
   ].join(' '),
   inputSchema: {
     type: 'object' as const,

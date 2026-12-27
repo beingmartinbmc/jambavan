@@ -15,10 +15,12 @@
  */
 
 import * as fs from 'fs';
+import { identifierWords, terms as queryTerms } from '../context/terms';
 import * as path from 'path';
-import { glob } from 'glob';
-import ignore from 'ignore';
-import Database from 'better-sqlite3';
+import { projectFiles, projectIgnore } from './project-files';
+import { PortableIndex, portableDir } from './portable';
+import { SQLite } from './sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import { FileCache } from './file-cache';
 import { ASTParser, type Symbol, type ParsedFile } from './ast-parser';
 import { ensureGeneratedStateDir, type JambavanConfig } from '../config/jambavan.config';
@@ -39,6 +41,11 @@ export interface IndexFailure {
   failedAt: number;
 }
 
+type SymbolRow = {
+  name: string; type: string; content: string; file_path: string;
+  start_line: number; end_line: number; refs: string;
+};
+
 export interface SymbolSearchResult {
   symbol: Symbol;
   score: number;
@@ -52,20 +59,38 @@ export interface ReExportRow {
 }
 
 export class JambavanIndex {
-  private cache:  FileCache;
+  private cache: FileCache | PortableIndex;
   private parser: ASTParser;
-  private db:     Database.Database;
+  private db!: DatabaseSync;
   private failures = new Map<string, IndexFailure>();
+
+  static exists(indexDir: string) {
+    return fs.existsSync(path.join(indexDir, SQLite ? 'symbols.db' : portableDir));
+  }
 
   constructor(private config: JambavanConfig) {
     ensureGeneratedStateDir(config.indexDir);
-    this.cache  = new FileCache(config.indexDir);
     this.parser = new ASTParser();
-    this.db     = new Database(path.join(config.indexDir, 'symbols.db'));
+    if (!SQLite) {
+      this.cache = new PortableIndex(config.indexDir);
+      return;
+    }
+    this.cache = new FileCache(config.indexDir, SQLite);
+    this.db = new SQLite(path.join(config.indexDir, 'symbols.db'));
     // Faster, safe-enough durability for a rebuildable index (WAL + relaxed fsync).
-    this.db.pragma('journal_mode = WAL');
-    this.db.pragma('synchronous = NORMAL');
+    this.db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL');
     this.initSymbolDB();
+  }
+
+  private transaction(write: () => void): void {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      write();
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   private initSymbolDB(): void {
@@ -74,6 +99,7 @@ export class JambavanIndex {
         id         INTEGER PRIMARY KEY AUTOINCREMENT,
         file_path  TEXT NOT NULL,
         name       TEXT NOT NULL,
+        words      TEXT NOT NULL DEFAULT '',
         type       TEXT NOT NULL,
         start_line INTEGER,
         end_line   INTEGER,
@@ -91,15 +117,25 @@ export class JambavanIndex {
       );
       CREATE INDEX IF NOT EXISTS idx_reexports_file_path ON reexports(file_path);
     `);
-    // Migrate pre-refs caches only when the column is actually missing (no throw-and-catch).
-    const hasRefs = (this.db.pragma('table_info(symbols)') as { name: string }[])
-      .some(c => c.name === 'refs');
-    this.initFts();
-    if (!hasRefs) this.db.exec(`ALTER TABLE symbols ADD COLUMN refs TEXT NOT NULL DEFAULT '[]'`);
+    this.transaction(() => {
+      const columns = this.db.prepare('PRAGMA table_info(symbols)').all().map(row => row.name);
+      if (!columns.includes('refs')) this.db.exec(`ALTER TABLE symbols ADD COLUMN refs TEXT NOT NULL DEFAULT '[]'`);
+      // Upgrade warm caches without reparsing every source file.
+      if (!columns.includes('words')) {
+        this.db.exec(`ALTER TABLE symbols ADD COLUMN words TEXT NOT NULL DEFAULT '';
+          DROP TRIGGER IF EXISTS symbols_ai;
+          DROP TRIGGER IF EXISTS symbols_ad;
+          DROP TRIGGER IF EXISTS symbols_au;
+          DROP TABLE IF EXISTS symbols_fts;`);
+        this.db.function('identifier_words', value => identifierWords(String(value)));
+        this.db.exec('UPDATE symbols SET words = identifier_words(name)');
+      }
+      this.initFts();
+    });
   }
 
   /**
-   * FTS5 external-content index over symbols(name, content), kept in sync via
+   * FTS5 external-content index over symbols(name, words, content), kept in sync via
    * triggers so every existing write path (storeSymbols, indexFile, deleteFile)
    * needs zero changes. search() catches any FTS5 query failure and falls back
    * to the LIKE path, so a tokenizer edge case here degrades, not breaks.
@@ -117,16 +153,16 @@ export class JambavanIndex {
       .get();
 
     const statements = [
-      `CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(name, content, content='symbols', content_rowid='id')`,
+      `CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(name, words, content, content='symbols', content_rowid='id')`,
       `CREATE TRIGGER IF NOT EXISTS symbols_ai AFTER INSERT ON symbols BEGIN
-         INSERT INTO symbols_fts(rowid, name, content) VALUES (new.id, new.name, new.content);
+         INSERT INTO symbols_fts(rowid, name, words, content) VALUES (new.id, new.name, new.words, new.content);
        END`,
       `CREATE TRIGGER IF NOT EXISTS symbols_ad AFTER DELETE ON symbols BEGIN
-         INSERT INTO symbols_fts(symbols_fts, rowid, name, content) VALUES('delete', old.id, old.name, old.content);
+         INSERT INTO symbols_fts(symbols_fts, rowid, name, words, content) VALUES('delete', old.id, old.name, old.words, old.content);
        END`,
       `CREATE TRIGGER IF NOT EXISTS symbols_au AFTER UPDATE ON symbols BEGIN
-         INSERT INTO symbols_fts(symbols_fts, rowid, name, content) VALUES('delete', old.id, old.name, old.content);
-         INSERT INTO symbols_fts(rowid, name, content) VALUES (new.id, new.name, new.content);
+         INSERT INTO symbols_fts(symbols_fts, rowid, name, words, content) VALUES('delete', old.id, old.name, old.words, old.content);
+         INSERT INTO symbols_fts(rowid, name, words, content) VALUES (new.id, new.name, new.words, new.content);
        END`,
     ];
     for (const sql of statements) this.db.prepare(sql).run();
@@ -156,7 +192,7 @@ export class JambavanIndex {
    */
   async index(): Promise<IndexStats> {
     const start = Date.now();
-    const files = await this.discoverFiles();
+    const files = projectFiles(this.config).filter(file => ASTParser.canParse(file));
     const stale: string[] = [];
     let indexedSymbols = 0;
     let indexedFiles = 0;
@@ -213,14 +249,17 @@ export class JambavanIndex {
       }
       if (!fs.existsSync(filePath)) return 0;
       if (!ASTParser.canParse(filePath)) {
-        this.cache.markIndexed(filePath, 0);
+        if (this.cache instanceof FileCache) this.cache.markIndexed(filePath, 0);
         this.failures.delete(filePath);
         return 0;
       }
 
       const parsed = this.parser.parseFile(filePath);
-      this.replaceFile(parsed);
-      this.cache.markIndexed(filePath, parsed.symbols.length);
+      if (this.cache instanceof PortableIndex) this.cache.replace(parsed);
+      else {
+        this.replaceFile(parsed);
+        this.cache.markIndexed(filePath, parsed.symbols.length);
+      }
       this.failures.delete(filePath);
       return parsed.symbols.length;
     } catch (err) {
@@ -235,25 +274,24 @@ export class JambavanIndex {
    * Remove all symbols, re-exports, and cache entry for a deleted file.
    */
   deleteFile(filePath: string): void {
-    this.db.prepare('DELETE FROM symbols WHERE file_path = ?').run(filePath);
-    this.db.prepare('DELETE FROM reexports WHERE file_path = ?').run(filePath);
+    if (this.cache instanceof FileCache) {
+      this.db.prepare('DELETE FROM symbols WHERE file_path = ?').run(filePath);
+      this.db.prepare('DELETE FROM reexports WHERE file_path = ?').run(filePath);
+    }
     this.cache.markDeleted(filePath);
     this.failures.delete(filePath);
   }
 
   // ── Search ──────────────────────────────────────────────────────────────────
 
-  private static readonly STOP_WORDS = new Set([
-    'a', 'an', 'and', 'are', 'for', 'from', 'in', 'is', 'of', 'on', 'or',
-    'the', 'to', 'what', 'where', 'which', 'with',
-  ]);
-
-  private static nameScore(name: string, exactQuery: string, firstTerm: string): number {
-    const lower = name.toLowerCase();
-    return lower === exactQuery ? 100 : lower.includes(firstTerm) ? 50 : 0;
+  private static nameScore(name: string, exactQuery: string, terms: string[]): number {
+    if (name.toLowerCase() === exactQuery) return 100;
+    const words = identifierWords(name).split(' ');
+    const matches = terms.filter(term => words.some(word => word.startsWith(term)));
+    return matches.length / terms.length * 50;
   }
 
-  private static toResult(row: Symbol & { file_path: string; start_line: number; end_line: number; refs?: string }, nameScore: number): SymbolSearchResult {
+  private static toResult(row: SymbolRow, nameScore: number): SymbolSearchResult {
     return {
       symbol: {
         name:       row.name,
@@ -277,17 +315,16 @@ export class JambavanIndex {
    */
   search(query: string, limit = 20): SymbolSearchResult[] {
     const exactQuery = query.trim().toLowerCase();
-    const rawTerms = exactQuery
-      .split(/\s+/)
-      .map(term => term.replace(/^[^a-z0-9_$]+|[^a-z0-9_$]+$/g, ''))
-      .filter(Boolean);
-    const meaningfulTerms = rawTerms.filter(term => !JambavanIndex.STOP_WORDS.has(term));
-    const terms = meaningfulTerms.length > 0 ? meaningfulTerms : rawTerms;
+    const terms = /^[\p{L}_$][\p{L}\p{M}\p{N}_$]*$/u.test(query.trim())
+      ? [exactQuery] : queryTerms(query, true);
     if (terms.length === 0) return [];
+    if (this.cache instanceof PortableIndex) {
+      return this.cache.search(terms, limit, name => JambavanIndex.nameScore(name, exactQuery, terms));
+    }
 
     try {
       const exact = this.searchFts(terms, limit, exactQuery, 'AND');
-      if (terms.length === 1 || exact.length >= limit) return exact;
+      if (!/\s/.test(exactQuery) || terms.length === 1 || exact.length >= limit) return exact;
 
       const seen = new Set(exact.map(r => `${r.symbol.filePath}:${r.symbol.startLine}:${r.symbol.name}`));
       const fallback = this.searchFts(terms, limit, exactQuery, 'OR')
@@ -309,12 +346,12 @@ export class JambavanIndex {
       FROM symbols_fts
       JOIN symbols ON symbols.id = symbols_fts.rowid
       WHERE symbols_fts MATCH ?
-      ORDER BY bm25(symbols_fts)
+      ORDER BY bm25(symbols_fts, 10, 5, 1)
       LIMIT ?
-    `).all(matchQuery, overFetch) as (Symbol & { file_path: string; start_line: number; end_line: number; refs?: string })[];
+    `).all(matchQuery, overFetch) as SymbolRow[];
 
     return rows
-      .map(row => ({ row, nameScore: JambavanIndex.nameScore(row.name, exactQuery, terms[0]) }))
+      .map(row => ({ row, nameScore: JambavanIndex.nameScore(row.name, exactQuery, terms) }))
       .sort((a, b) => b.nameScore - a.nameScore)
       .slice(0, limit)
       .map(({ row, nameScore }) => JambavanIndex.toResult(row, nameScore));
@@ -327,21 +364,24 @@ export class JambavanIndex {
               WHEN LOWER(name) LIKE ?     THEN 50
               ELSE 0 END) AS name_score
       FROM symbols
-      WHERE ${terms.map(() => '(LOWER(name) LIKE ? OR LOWER(content) LIKE ?)').join(' OR ')}
+      WHERE ${terms.map(() => '(LOWER(name) LIKE ? OR words LIKE ? OR LOWER(content) LIKE ?)').join(' OR ')}
       ORDER BY name_score DESC, LENGTH(content) ASC
       LIMIT ?
     `).all(
       exactQuery,
       `%${terms[0]}%`,
-      ...terms.flatMap(t => [`%${t}%`, `%${t}%`]),
+      ...terms.flatMap(t => [`%${t}%`, `%${t}%`, `%${t}%`]),
       limit,
-    ) as (Symbol & { name_score: number; file_path: string; start_line: number; end_line: number; refs?: string })[];
+    ) as (SymbolRow & { name_score: number })[];
 
     return rows.map(row => JambavanIndex.toResult(row, row.name_score));
   }
 
   /** All re-export directives across the project (for cross-file graph resolution). */
   getAllReExports(limit = 20000): ReExportRow[] {
+    if (this.cache instanceof PortableIndex) {
+      return this.cache.getAll().flatMap(f => f.reExports.map(e => ({ ...e, filePath: f.filePath }))).slice(0, limit);
+    }
     return (this.db.prepare('SELECT * FROM reexports LIMIT ?').all(limit) as {
       file_path: string; specifier: string; imported: string; exported: string;
     }[]).map(row => ({
@@ -354,6 +394,9 @@ export class JambavanIndex {
 
   /** All indexed symbols */
   getAllSymbols(limit = 5000): Symbol[] {
+    if (this.cache instanceof PortableIndex) {
+      return this.cache.getAll().sort((a, b) => a.filePath.localeCompare(b.filePath)).flatMap(f => f.symbols).slice(0, limit);
+    }
     return (this.db.prepare('SELECT * FROM symbols ORDER BY file_path, start_line LIMIT ?').all(limit) as any[])
       .map(row => ({
         name:       row.name       as string,
@@ -368,6 +411,7 @@ export class JambavanIndex {
 
   /** All symbols in a file */
   getFileSymbols(filePath: string): Symbol[] {
+    if (this.cache instanceof PortableIndex) return this.cache.symbols(filePath);
     return (this.db.prepare('SELECT * FROM symbols WHERE file_path = ?').all(filePath) as any[])
       .map(row => ({
         name:       row.name      as string,
@@ -381,6 +425,10 @@ export class JambavanIndex {
   }
 
   stats(): { files: ReturnType<FileCache['stats']>; symbols: number; failures: IndexFailure[] } {
+    if (this.cache instanceof PortableIndex) {
+      const symbols = this.cache.getAll().reduce((n, file) => n + file.symbols.length, 0);
+      return { files: this.cache.stats(), symbols, failures: [...this.failures.values()] };
+    }
     const row = this.db
       .prepare('SELECT COUNT(*) as count FROM symbols')
       .get() as { count: number };
@@ -391,24 +439,23 @@ export class JambavanIndex {
 
   private replaceFile(parsed: ParsedFile): void {
     const insert = this.db.prepare(`
-      INSERT INTO symbols (file_path, name, type, start_line, end_line, content, refs)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO symbols (file_path, name, words, type, start_line, end_line, content, refs)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insertReExport = this.db.prepare(`
       INSERT INTO reexports (file_path, specifier, imported, exported)
       VALUES (?, ?, ?, ?)
     `);
-    const replace = this.db.transaction(() => {
+    this.transaction(() => {
       this.db.prepare('DELETE FROM symbols WHERE file_path = ?').run(parsed.filePath);
       this.db.prepare('DELETE FROM reexports WHERE file_path = ?').run(parsed.filePath);
       for (const s of parsed.symbols) {
-        insert.run(s.filePath, s.name, s.type, s.startLine, s.endLine, s.content, JSON.stringify(s.references ?? []));
+        insert.run(s.filePath, s.name, identifierWords(s.name), s.type, s.startLine, s.endLine, s.content, JSON.stringify(s.references ?? []));
       }
       for (const e of parsed.reExports) {
         insertReExport.run(parsed.filePath, e.specifier, e.imported, e.exported);
       }
     });
-    replace();
   }
 
   private recordFailure(filePath: string, err: unknown): void {
@@ -417,37 +464,6 @@ export class JambavanIndex {
       error: err instanceof Error ? err.message : String(err),
       failedAt: Date.now(),
     });
-  }
-
-  private async discoverFiles(): Promise<string[]> {
-    const ig = this.buildIgnore();
-
-    // Only discover files the parser can handle — never read/hash/cache assets
-    // (PNG, CSV, sqlite, …) the indexer would just skip. Extensions come dot-less
-    // from ASTParser so the brace-glob is valid: **/*.{ts,tsx,py,…}
-    const exts = ASTParser.supportedExtensions();
-    const pattern = `**/*.{${exts.join(',')}}`;
-    const allFiles = await glob(pattern, {
-      cwd:      this.config.projectRoot,
-      nodir:    true,
-      absolute: true,
-      dot:      false,
-    });
-
-    return allFiles.filter(f => {
-      const rel = path.relative(this.config.projectRoot, f);
-      return !ig.ignores(rel);
-    });
-  }
-
-  private buildIgnore(): ReturnType<typeof ignore> {
-    const ig = ignore();
-    const gitignorePath = path.join(this.config.projectRoot, '.gitignore');
-    if (fs.existsSync(gitignorePath)) {
-      ig.add(fs.readFileSync(gitignorePath, 'utf-8'));
-    }
-    ig.add(this.config.ignore);
-    return ig;
   }
 
   /**
@@ -460,10 +476,11 @@ export class JambavanIndex {
     if (!ASTParser.canParse(filePath)) return false;
     const rel = path.relative(this.config.projectRoot, filePath);
     if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return false;
-    return !this.buildIgnore().ignores(rel);
+    return !rel.split(path.sep).some(part => part.startsWith('.')) && !projectIgnore(this.config).ignores(rel);
   }
 
   close(): void {
+    if (this.cache instanceof PortableIndex) return;
     this.cache.close();
     this.db.close();
   }

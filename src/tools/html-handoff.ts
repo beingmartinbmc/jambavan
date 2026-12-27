@@ -52,6 +52,7 @@ export function buildHtmlHandoff(
   const scope    = opts.scope ?? projectScope(config);
   const redact   = (value: string) => opts.shareSafe ? redactForSharing(value, config) : value;
   const allDocs  = new MemoryArchive(config).list(scope)
+    .filter(doc => doc.frontmatter.type !== 'SessionTurn')
     .sort((a, b) => b.frontmatter.timestamp.localeCompare(a.frontmatter.timestamp));
 
   const decisions  = allDocs.filter(d => d.frontmatter.type === 'Decision');

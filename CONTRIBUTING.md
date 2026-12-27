@@ -4,7 +4,7 @@
 
 1. Search [issues](https://github.com/beingmartinbmc/jambavan/issues) and [Discussions](https://github.com/beingmartinbmc/jambavan/discussions) before starting. Ask usage questions in Discussions; reserve issues for reproducible bugs and focused feature requests.
 2. Fork the repository, create a branch from `main`, and keep the change focused on one problem.
-3. Install Node 22 and run `npm ci`.
+3. Install Node 24 and run `npm ci`.
 4. Add or update the smallest relevant test for non-trivial behavior, then make the change.
 5. Run the validation matrix below and open a pull request using the repository template.
 
@@ -12,11 +12,13 @@ Small documentation, test, and issue improvements are welcome. For larger behavi
 
 ## Development setup
 
-Use Node 22 for the shortest path to the same environment as release and smoke CI:
+Use Node 24 for the shortest path to the same environment as release CI:
 
 ```bash
 npm ci
 ```
+
+The first build or test verifies and packs the [offline model](./assets/MODEL.md). Keep the generated `assets/minilm.bin` out of Git. Run `npm run bench:retrieval` after changing ranking and `npm run smoke:clients` with installed agent CLIs after changing MCP discovery.
 
 Keep changes focused, add a regression test for non-trivial behavior, and do not commit `.jambavan/`, generated benchmark JSON, credentials, or local MCP configuration.
 
@@ -27,8 +29,8 @@ Keep changes focused, add a regression test for non-trivial behavior, and do not
 | Community or documentation only | `npm run docs-check` |
 | Installer or host setup | `npm run docs-check`, `npm run installer-check` |
 | Runtime, CLI, or tool behavior | `npm run lint`, `npm test`, `npm run coverage` |
-| Dependencies or distributable contents | `npm run lint`, `npm test`, `npm run build`, `npm pack --dry-run` |
-| Release preparation | `npm run docs-check`, `npm run installer-check`, `npm run lint`, `npm test`, `npm run coverage`, `npm run build`, `npm pack --dry-run` |
+| Dependencies or distributable contents | `npm run lint`, `npm test`, `npm run smoke:pack` |
+| Release preparation | `npm run prepublishOnly` (production audit, docs, installers, types, tests and coverage), then `npm run smoke:pack` |
 
 Run any narrower test that directly exercises the changed behavior as well. If a listed check is not applicable or cannot run, explain why in the pull request.
 
@@ -40,7 +42,7 @@ GitHub Releases provide the project changelog. Add migration instructions to a r
 
 ## Releases (maintainers)
 
-Keep `package.json`, `package-lock.json`, `server.json`, and the Claude plugin version aligned; `npm run docs-check` enforces this. The tag-triggered release workflow tests and publishes the npm package. After that package version exists on npm, publish the matching `server.json` to the official MCP Registry with the credentialed publisher:
+Keep `package.json`, `package-lock.json`, `server.json`, and the Claude plugin version aligned; `npm run docs-check` enforces this. Before tagging, configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) for the `jambavan` package, owner `beingmartinbmc`, repository `jambavan`, workflow `release.yml`, with no environment. The workflow uses GitHub OIDC and requires npm 11.5.1 or newer. It no longer reads `NODE_TOKEN`. Only tag a commit on `main` with `v` followed by the exact package version. The release job installs the tarball in a temporary project, checks the CLI and stdio server, then publishes that same archive. After that package version exists on npm, publish the matching `server.json` to the official MCP Registry with the credentialed publisher:
 
 ```bash
 mcp-publisher login github

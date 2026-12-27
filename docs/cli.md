@@ -21,6 +21,10 @@ npx jambavan review-pack --base origin/main --format json --max-files 200
 npx jambavan html-handoff --out /tmp/handoff.html --share-safe
 npx jambavan gui
 npx jambavan badges
+npx jambavan memory search "invoice total"
+npx jambavan memory get project/decision
+npx jambavan memory import codex task-1 < session.jsonl
+npx jambavan memory import codex task-1 --apply < session.jsonl
 npx jambavan memory migrate --root /path/to/repository
 ```
 
@@ -31,7 +35,7 @@ npx jambavan review-pack --base origin/main --format json --max-files 200
 npx jambavan review-pack --base origin/main --include-worktree
 ```
 
-JSON includes `touchedCount`, `analyzedCount`, `truncated`, `files[]`, `rinMarkers[]`, and `failures[]`. The bundled [`.github/workflows/jambavan-review.yml`](https://github.com/beingmartinbmc/jambavan/blob/main/.github/workflows/jambavan-review.yml) renders it into one idempotent PR comment.
+JSON includes `touchedCount`, `analyzedCount`, `truncated`, `files[]`, `rinMarkers[]`, and `failures[]`. The bundled [`.github/workflows/jambavan-review.yml`](https://github.com/beingmartinbmc/jambavan/blob/main/.github/workflows/jambavan-review.yml) is an opt-in reusable workflow. It writes a short summary to GitHub Actions and leaves the PR conversation untouched.
 
 ## PR and session handoffs
 

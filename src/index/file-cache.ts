@@ -5,7 +5,7 @@
  * "Jaamvant didn't ask Hanuman to re-learn what he already knew."
  */
 
-import Database from 'better-sqlite3';
+import type { DatabaseSync } from 'node:sqlite';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -18,14 +18,13 @@ export interface CachedFile {
 }
 
 export class FileCache {
-  private db: Database.Database;
+  private db: DatabaseSync;
 
-  constructor(indexDir: string) {
+  constructor(indexDir: string, DatabaseSync: typeof import('node:sqlite').DatabaseSync) {
     fs.mkdirSync(indexDir, { recursive: true });
-    this.db = new Database(path.join(indexDir, 'file-cache.db'));
+    this.db = new DatabaseSync(path.join(indexDir, 'file-cache.db'));
     // Faster, safe-enough durability for a rebuildable cache (WAL + relaxed fsync).
-    this.db.pragma('journal_mode = WAL');
-    this.db.pragma('synchronous = NORMAL');
+    this.db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL');
     this.init();
   }
 
@@ -41,7 +40,7 @@ export class FileCache {
       );
     `);
     // Migrate older caches only when a metadata column is actually missing.
-    const cols = new Set((this.db.pragma('table_info(files)') as { name: string }[]).map(c => c.name));
+    const cols = new Set((this.db.prepare('PRAGMA table_info(files)').all() as { name: string }[]).map(c => c.name));
     if (!cols.has('mtime_ms')) this.db.exec('ALTER TABLE files ADD COLUMN mtime_ms INTEGER NOT NULL DEFAULT 0');
     if (!cols.has('size'))     this.db.exec('ALTER TABLE files ADD COLUMN size INTEGER NOT NULL DEFAULT 0');
   }

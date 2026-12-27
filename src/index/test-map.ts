@@ -13,7 +13,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import ignore from 'ignore';
+import { projectFiles } from './project-files';
 import type { JambavanConfig } from '../config/jambavan.config';
 import type { Symbol } from '../index/ast-parser';
 
@@ -86,18 +86,8 @@ export function buildTestMap(
 
   // Filesystem discovery for test files the parser may have skipped
   try {
-    const ig = ignore();
-    const gitignorePath = path.join(config.projectRoot, '.gitignore');
-    if (fs.existsSync(gitignorePath)) {
-      ig.add(fs.readFileSync(gitignorePath, 'utf-8'));
-    }
-    ig.add(config.ignore);
-
-    const entries = fs.readdirSync(config.projectRoot, { recursive: true, encoding: 'utf-8' });
-    for (const entry of entries) {
-      if (ig.ignores(entry)) continue;
-      const abs = path.resolve(config.projectRoot, entry);
-      if (isTestFile(abs)) testFilePaths.add(abs);
+    for (const file of projectFiles(config)) {
+      if (isTestFile(file)) testFilePaths.add(file);
     }
   } catch {
     // readdirSync may fail (e.g., permissions); fall through with symbol-only set

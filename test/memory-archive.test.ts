@@ -252,3 +252,18 @@ test('legacy migration: conflicting target content aborts before any document is
     fixture.cleanup();
   }
 });
+
+test('an invalidated global decision stays retired when the same ID also exists in the legacy store', () => {
+  const { config, root, cleanup } = mkTempConfig();
+  try {
+    const legacy = new MemoryStore(config.memoryDir);
+    legacy.store({ title: 'Endpoint', body: 'old endpoint', scope: 'general' });
+    const archive = new MemoryArchive({ ...config, memoryDir: path.join(root, 'archive'), memorySource: 'default' });
+    const scope = projectScope(config);
+    const id = archive.primary.store({ title: 'Endpoint', body: 'latest endpoint', scope });
+    archive.primary.invalidate(id);
+    assert.deepEqual(archive.list(scope), []);
+    assert.equal(archive.list(scope, { includeInvalidated: true }).length, 1);
+    assert.match(archive.get(id)!.body, /latest/);
+  } finally { cleanup(); }
+});

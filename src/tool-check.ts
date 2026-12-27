@@ -55,6 +55,7 @@ async function main(): Promise<void> {
   for (const [k, v] of Object.entries(process.env)) if (v != null) env[k] = v;
   delete env.JAMBAVAN_ROOT;
   // tool-check exercises the mutating tools, which are off by default now.
+  env.JAMBAVAN_LEGACY_TOOLS = '1';
   env.JAMBAVAN_ALLOW_WRITE = '1';
   env.JAMBAVAN_ALLOW_BASH  = '1';
   env.JAMBAVAN_MEMORY_HOME = path.join(proj, 'global-memory');
@@ -117,7 +118,7 @@ async function main(): Promise<void> {
   const id = stored.match(/ID:\s*(\S+)/)?.[1] ?? 'toolcheck/test-fact';
   await call('jambavan_memory_read', { id });
   await call('jambavan_memory_status', {});
-  await call('jambavan_memory_read', { query: 'sky' });
+  await call('jambavan_memory_read', { query: 'sky', scope: 'toolcheck' });
   await call('jambavan_memory_read', { scope: 'toolcheck' });
   await call('jambavan_memory_mine_session', { text: 'Decision: use template strings.\nTODO: add a test.', scope: 'toolcheck' });
   await call('jambavan_memory_forget', { id, mode: 'invalidate' });
@@ -126,13 +127,13 @@ async function main(): Promise<void> {
   // ── Failure memory tools ──
   const failStored = await call('jambavan_failure_store', {
     command: 'npm run build',
-    symptom: 'Cannot find module better-sqlite3',
+    symptom: 'Cannot find module example-driver',
     attempted_fix: 'Reinstalled node_modules',
     status: 'resolved',
     resolution: 'Rebuilt native deps with npm rebuild',
     scope: 'toolcheck',
   });
-  await call('jambavan_failure_search', { query: 'better-sqlite3', scope: 'toolcheck' });
+  await call('jambavan_failure_search', { query: 'example-driver', scope: 'toolcheck' });
 
   // ── Session handoff tool (export without `text`, import with it) ──
   const exported = await call('jambavan_session_handoff', { scope: 'toolcheck', max_memories: 5 });

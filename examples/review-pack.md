@@ -3,7 +3,7 @@
 Before opening or updating a PR, ask the host model to call:
 
 ```text
-jambavan_index
+jambavan_doctor {}
 jambavan_review_pack { "base": "main" }
 ```
 
@@ -69,9 +69,9 @@ The JSON shape is intended for automation:
 
 `tests` is retained as a deprecated 2.x compatibility alias for `testAssociations`.
 
-`rinMarkers` only includes rin debt in touched files. The bundled [Jambavan PR Review workflow](../.github/workflows/jambavan-review.yml) runs the JSON form on pull requests and updates one idempotent PR comment marked with `<!-- jambavan-review -->`.
+`rinMarkers` covers touched files only. The [reusable review workflow](https://github.com/beingmartinbmc/jambavan/blob/main/.github/workflows/jambavan-review.yml) adds a short summary to the Actions run. It never posts a PR comment.
 
-Downstream repositories can call that workflow without checking out or building Jambavan from source:
+To opt in, add a workflow to the consuming repository.
 
 ```yaml
 name: Jambavan review
@@ -80,13 +80,12 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
   review:
     uses: beingmartinbmc/jambavan/.github/workflows/jambavan-review.yml@main
     with:
-      package_version: 2.0.2
+      package_version: 3.0.0
 ```
 
-The called workflow runs the requested published package version (`latest` by default) with only repository-read and PR-comment permissions. Pin both `package_version` and the workflow reference to a release tag or commit SHA for reproducible or security-sensitive use. GitHub gives fork pull requests a read-only token, so their review pack can run but cannot post the comment.
+The workflow needs only read access to repository contents. Pin `package_version` and the workflow reference to a release or commit for reproducible runs. Use the CLI for the full report.

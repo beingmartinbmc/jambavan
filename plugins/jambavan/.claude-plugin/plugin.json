@@ -1,7 +1,7 @@
 {
   "name": "jambavan",
-  "description": "Local-first codebase memory for coding agents: AST-aware context, durable decisions, failure records, review packs, and a local graph GUI. Twenty tools are advertised by default; write_file, patch_file, prompt compression, and bash are opt-in. Discipline protocols ship as MCP prompts rather than tools. Pre-2.0 tool names still resolve. No LLM calls, telemetry, or code upload; repository indexes and the global memory archive stay local.",
-  "version": "2.0.2",
+  "description": "Local-first codebase memory for coding agents: AST-aware context, durable decisions, failure records, review packs, and a local graph GUI. Nine tools are advertised by default; write_file, patch_file, prompt compression, and bash are opt-in. Discipline protocols ship as MCP prompts rather than tools. Pre-2.0 tool names still resolve. Optional local embeddings and JSONL imports for Codex, Claude Code and Cursor. No telemetry.",
+  "version": "3.0.0",
   "author": {
     "name": "beingmartinbmc"
   },

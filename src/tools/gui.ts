@@ -220,13 +220,16 @@ export function startGuiServer(
 }
 
 /** Best-effort: open the user's default browser. */
-export function openBrowser(url: string): void {
+export function openBrowser(url: string, launch = spawn): void {
   const cmd = process.platform === 'darwin' ? 'open'
             : process.platform === 'win32'  ? 'start'
             : 'xdg-open';
   try {
-    spawn(cmd, process.platform === 'win32' ? ['', url] : [url],
-      { detached: true, stdio: 'ignore', shell: process.platform === 'win32' }).unref();
+    const child = launch(cmd, process.platform === 'win32' ? ['', url] : [url],
+      { detached: true, stdio: 'ignore', shell: process.platform === 'win32' });
+    // Missing launchers normally report ENOENT asynchronously.
+    child.once('error', () => {});
+    child.unref();
   } catch { /* headless env */ }
 }
 

@@ -13,6 +13,7 @@
 import { execFileSync } from 'child_process';
 import * as path from 'path';
 import type { MemoryDoc } from '../memory/store';
+import { transcriptFormats } from '../memory/transcript';
 import { MemoryArchive } from '../memory/archive';
 import type { JambavanConfig } from '../config/jambavan.config';
 import { projectScope, redactForSharing } from './jambavan';
@@ -73,7 +74,10 @@ export const SESSION_HANDOFF_TOOL_DEFS = [
     inputSchema: {
       type: 'object' as const,
       properties: {
-        text:          { type: 'string',  description: 'Handoff markdown to import. Omit to export instead.' },
+        text: { type: 'string', description: 'Markdown handoff or host JSONL. Omit to export.' },
+        format: { type: 'string', enum: transcriptFormats, description: 'Set only for JSONL imports. Requires source and previews by default.' },
+        source: { type: 'string', description: 'Unique short session label for JSONL.' },
+        apply: { type: 'boolean', description: 'Save JSONL turns after preview.' },
         scope:         { type: 'string',  description: 'Memory scope. Defaults to project scope.' },
         include_rin:   { type: 'boolean', description: 'Export: include rin debt markers (default: true).' },
         include_git:   { type: 'boolean', description: 'Export: include git status/recent commits (default: true).' },
@@ -114,6 +118,7 @@ export function buildSessionHandoffHandlers(config: JambavanConfig) {
 
       // ── Memories, split into Decisions / Failures / Other for scanability ──
       const allDocs = archive().list(targetScope)
+        .filter(doc => doc.frontmatter.type !== 'SessionTurn')
         .sort((a, b) => b.frontmatter.timestamp.localeCompare(a.frontmatter.timestamp));
 
       const decisions = allDocs.filter(d => d.frontmatter.type === 'Decision').slice(0, maxMemories);

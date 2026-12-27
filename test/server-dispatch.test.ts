@@ -18,6 +18,7 @@ import { execFileSync } from 'child_process';
 const proj = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jambavan-dispatch-')));
 process.env.JAMBAVAN_ROOT = proj;
 process.env.JAMBAVAN_MEMORY_HOME = path.join(proj, 'global-memory');
+process.env.JAMBAVAN_LEGACY_TOOLS = '1';
 delete process.env.JAMBAVAN_ALLOW_WRITE;
 delete process.env.JAMBAVAN_ALLOW_BASH;
 
@@ -61,7 +62,7 @@ after(() => {
   fs.rmSync(proj, { recursive: true, force: true });
 });
 
-test('tools/list advertises read-only tools and hides write/bash by default', async () => {
+test('legacy tools/list preserves 2.x integrations without granting write/bash', async () => {
   const { tools } = await client.listTools() as { tools: Array<{ name: string; inputSchema: { properties?: Record<string, { description?: string }> } }> };
   const names = tools.map(t => t.name);
   assert.ok(names.includes('jambavan_awaken'), 'awaken advertised');
@@ -72,7 +73,7 @@ test('tools/list advertises read-only tools and hides write/bash by default', as
   assert.ok(!names.includes('bash'), 'bash hidden without JAMBAVAN_ALLOW_BASH');
   const context = tools.find(t => t.name === 'jambavan_context');
   assert.match(context?.inputSchema.properties?.compress_prose?.description ?? '', /default: false/);
-  assert.equal(tools.length, 20, 'default schema surface stays at 20 tools');
+  assert.equal(tools.length, 20, 'legacy list has 20 tools');
 });
 
 test('hidden prompt compression alias previews safely and gates explicit writes', async () => {

@@ -4,7 +4,7 @@ import * as path from 'path';
 import type { JambavanConfig } from '../config/jambavan.config';
 import { isUnsafeFallbackRoot } from '../config/jambavan.config';
 import { legacyProjectScope, projectScope } from './project-scope';
-import { MemoryStore, searchMemoryDocs, type MemoryDoc } from './store';
+import { MemoryStore, searchMemoryDocs, slugify, type MemoryDoc } from './store';
 
 export type ArchiveSource = 'archive' | 'legacy';
 export type ArchivedMemoryDoc = MemoryDoc & { archiveSource: ArchiveSource };
@@ -75,17 +75,6 @@ export function writeMigrationMarker(config: JambavanConfig, legacyDir: string):
   fs.writeFileSync(migrationMarkerPath(legacyDir), `${JSON.stringify(marker, null, 2)}\n`, 'utf8');
 }
 
-function fingerprint(doc: MemoryDoc): string {
-  return crypto.createHash('sha256')
-    .update(JSON.stringify({
-      id: doc.id,
-      type: doc.frontmatter.type,
-      title: doc.frontmatter.title,
-      body: doc.body.trimEnd(),
-    }))
-    .digest('hex');
-}
-
 function mapLegacyDoc(config: JambavanConfig, doc: MemoryDoc): MemoryDoc {
   const oldScope = legacyProjectScope(config);
   if (doc.frontmatter.scope !== oldScope && doc.frontmatter.scope !== 'general') return doc;
@@ -106,6 +95,14 @@ function mapLegacyDoc(config: JambavanConfig, doc: MemoryDoc): MemoryDoc {
   };
 }
 
+export interface MemoryFilter {
+  collection?: string;
+  includeInvalidated?: boolean;
+  type?: string;
+  tag?: string;
+  source?: string;
+}
+
 /** Global writable archive plus optional read-only access to one legacy repo store. */
 export class MemoryArchive {
   readonly primary: MemoryStore;
@@ -119,8 +116,15 @@ export class MemoryArchive {
     }
   }
 
-  list(scope?: string, opts: { includeInvalidated?: boolean; collection?: string } = {}): ArchivedMemoryDoc[] {
-    const primary = this.primary.list(scope, opts)
+  list(scope?: string, opts: MemoryFilter = {}): ArchivedMemoryDoc[] {
+    return this.merged(scope, opts).filter(({ frontmatter: fm }) =>
+      (!opts.type || opts.type === fm.type) &&
+      (!opts.source || opts.source === fm.source) &&
+      (!opts.tag || fm.tags.includes(opts.tag)));
+  }
+
+  private merged(scope: string | undefined, opts: MemoryFilter): ArchivedMemoryDoc[] {
+    const primary = this.primary.list(scope, this.legacy ? { includeInvalidated: true } : opts)
       .map(doc => ({ ...doc, archiveSource: 'archive' as const }));
     if (!this.legacy) return primary;
 
@@ -128,11 +132,12 @@ export class MemoryArchive {
       .map(doc => mapLegacyDoc(this.config, doc))
       .filter(doc => !scope || doc.frontmatter.scope === scope);
 
-    const seen = new Set(primary.map(fingerprint));
+    const seen = new Set(primary.map(doc => doc.id));
     return [
-      ...primary,
+      ...primary.filter(doc => (opts.includeInvalidated || !doc.frontmatter.invalidated) &&
+        (!opts.collection || doc.frontmatter.collection === slugify(opts.collection))),
       ...legacyDocs
-        .filter(doc => !seen.has(fingerprint(doc)))
+        .filter(doc => !seen.has(doc.id))
         .map(doc => ({ ...doc, archiveSource: 'legacy' as const })),
     ];
   }
@@ -154,13 +159,9 @@ export class MemoryArchive {
     return null;
   }
 
-  search(query: string, opts: { scope?: string; collection?: string; limit?: number; includeInvalidated?: boolean } = {}) {
-    const docs = this.list(opts.scope, {
-      collection: opts.collection,
-      includeInvalidated: opts.includeInvalidated,
-    });
-    return searchMemoryDocs(query, docs, opts.limit ?? 10)
-      .map(result => ({ ...result, doc: result.doc as ArchivedMemoryDoc }));
+  search(query: string, opts: MemoryFilter & { scope?: string; limit?: number } = {}) {
+    const docs = this.list(opts.scope, opts);
+    return searchMemoryDocs(query, docs, opts.limit ?? 10, this.config.memoryDir);
   }
 
   legacyCount(): number {

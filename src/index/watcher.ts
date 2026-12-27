@@ -1,110 +1,74 @@
-/**
- * File Watcher — keeps the index live as you edit code.
- *
- * Uses chokidar to watch the project root and calls indexFile / deleteFile
- * on the JambavanIndex directly. Each file change costs O(1): only the changed
- * file is re-parsed, never the whole project.
- *
- * Events are coalesced by chokidar's awaitWriteFinish (300 ms of write
- * stability) so rapid saves (format-on-save, autosave) collapse into a
- * single index operation — no second JS-level debounce needed.
- */
-
-import chokidar from 'chokidar';
-import * as path from 'path';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import type { JambavanIndex } from './indexer';
 import type { JambavanConfig } from '../config/jambavan.config';
 
 export interface WatcherStatus {
-  running:        boolean;
+  running: boolean;
+  error?: string;
   filesProcessed: number;
-  lastEvent:      string | null;  // ISO timestamp of the last file event
-  lastFile:       string | null;  // path of the last file processed
+  lastEvent: string | null;
+  lastFile: string | null;
 }
 
 export class FileWatcher {
-  private watcher?:       ReturnType<typeof chokidar.watch>;
-  private status:         WatcherStatus = {
-    running:        false,
-    filesProcessed: 0,
-    lastEvent:      null,
-    lastFile:       null,
-  };
+  private watcher?: fs.FSWatcher;
+  private pending = new Map<string, NodeJS.Timeout>();
+  private status: WatcherStatus = { running: false, filesProcessed: 0, lastEvent: null, lastFile: null };
 
-  constructor(
-    private index:  JambavanIndex,
-    private config: JambavanConfig,
-  ) {}
+  constructor(private index: JambavanIndex, private config: JambavanConfig) {}
 
   start(): void {
-    if (this.status.running) return;
+    if (this.watcher) return;
+    delete this.status.error;
+    const root = this.config.projectRoot;
+    try {
+      const watcher = this.watcher = fs.watch(root, { recursive: true }, (_, name) => {
+        if (!name || this.watcher !== watcher) return;
+        const file = path.resolve(root, name);
+        try {
+          if (!this.index.shouldIndex(file)) return;
+          // Atomic saves generate rename and change events for the same path.
+          clearTimeout(this.pending.get(file));
+          this.pending.set(file, setTimeout(() => this.update(file), 300));
+        } catch (error) { this.failed(error); }
+      });
+      watcher.on('error', error => {
+        if (this.watcher === watcher) this.failed(error);
+      });
+      this.status.running = true;
+    } catch (error) { this.failed(error); }
+  }
 
-    const ignored: (RegExp | string)[] = [
-      /(^|[/\\])\../,   // dotfiles / dotdirs
-      /node_modules/,
-      /\.jambavan/,
-      /[/\\]dist[/\\]/,
-      /[/\\]build[/\\]/,
-      /\.d\.ts$/,       // declaration files — generated, not authored
-    ];
-
-    this.watcher = chokidar.watch(this.config.projectRoot, {
-      ignored,
-      persistent:    true,
-      ignoreInitial: true,   // existing files are already in the index
-      awaitWriteFinish: {
-        stabilityThreshold: 300,
-        pollInterval:       50,
-      },
-    });
-
-    this.watcher
-      .on('change', (fp: string) => this.processChange(fp))
-      .on('add',    (fp: string) => this.processChange(fp))
-      .on('unlink', (fp: string) => this.processDelete(fp));
-
-    this.status.running = true;
+  private failed(error: unknown): void {
+    this.status.error = String(error);
+    this.stop();
   }
 
   stop(): void {
     this.watcher?.close();
     this.watcher = undefined;
     this.status.running = false;
+    for (const timer of this.pending.values()) clearTimeout(timer);
+    this.pending.clear();
   }
 
   getStatus(): WatcherStatus {
     return { ...this.status };
   }
 
-  // ── Internal ──────────────────────────────────────────────────────────────
-
-  private processChange(filePath: string): void {
-    // Authoritative gate: same ignore rules the full index uses (.gitignore +
-    // config.ignore + supported extensions), so the watcher can't index a file
-    // the full scan would have excluded.
-    // rin: shouldIndex re-reads .gitignore per event; fine at human edit rates,
-    // add a cached matcher if a bulk generator ever floods the watcher.
-    if (!this.index.shouldIndex(filePath)) return;
+  private update(file: string): void {
+    this.pending.delete(file);
     try {
-      // Chokidar already observed a write. Force the content hash/parse path so
-      // a same-size edit with a preserved filesystem timestamp is not skipped.
-      this.index.indexFile(filePath, true);
+      if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() &&
+          fs.realpathSync(file) === file && this.index.shouldIndex(file)) {
+        this.index.indexFile(file, true);
+      } else {
+        this.index.deleteFile(file);
+      }
       this.status.filesProcessed++;
       this.status.lastEvent = new Date().toISOString();
-      this.status.lastFile  = path.relative(this.config.projectRoot, filePath);
-    } catch (err) {
-      process.stderr.write(`[jambavan:watch] error indexing ${filePath}: ${err}\n`);
-    }
-  }
-
-  private processDelete(filePath: string): void {
-    try {
-      this.index.deleteFile(filePath);
-      this.status.filesProcessed++;
-      this.status.lastEvent = new Date().toISOString();
-      this.status.lastFile  = path.relative(this.config.projectRoot, filePath);
-    } catch (err) {
-      process.stderr.write(`[jambavan:watch] error removing ${filePath}: ${err}\n`);
-    }
+      this.status.lastFile = path.relative(this.config.projectRoot, file);
+    } catch (error) { this.failed(error); }
   }
 }

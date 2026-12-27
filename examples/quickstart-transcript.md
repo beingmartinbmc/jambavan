@@ -18,9 +18,7 @@ For the MCP path, register the server, restart the host, and make these actual t
 
 ```text
 jambavan_doctor {}
-jambavan_awaken {}
-jambavan_index {}
-jambavan_watch { "action": "start" }
+jambavan_memory_read { "limit": 5 }
 jambavan_context { "query": "buildReviewPackHandlers", "include_tests": true }
 ```
 
@@ -29,7 +27,6 @@ Expected facts, rather than byte-for-byte output:
 - doctor reports this checkout as the project root;
 - all seven parser backends report `tree-sitter` when native modules load;
 - writes and shell remain disabled;
-- index reports non-zero files and symbols;
 - context returns the `buildReviewPackHandlers` symbol and heuristic test associations/references within the configured token budget.
 
 Exact paths, counts, and timings vary by release, platform, Node version, and checkout state. This document deliberately avoids fabricated fixed output.

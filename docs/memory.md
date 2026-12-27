@@ -8,6 +8,10 @@ This is separate from the code index: index databases and caches live under `<re
 
 With a repository root, the default scope is derived without exposing its raw remote or path: validated `JAMBAVAN_SCOPE`, otherwise normalized Git remote path plus the repository's initial commit, otherwise initial commit plus basename, otherwise a path hash for non-Git directories. Without a root, writes default to `global`.
 
+## Project recall in 3.0
+
+Search and recent reads default to the current project, or `global` without a project. For an explicit cross-project lookup use `scope: "*"`. Use `jambavan_memory_read` with `status: true` to inspect scope counts or `type: "FailureRecord"` to find failed attempts. Local tag, type and source filters apply before ranking. The [README](../README.md) describes automatic semantic ranking and JSONL session imports.
+
 ## Migrating a pre-global archive
 
 Pre-global archives remain readable at `<repo>/.jambavan/memory` when the default archive is active. Legacy `general` and old path-derived project scopes appear under the active Git-derived scope, results are labelled `storage: legacy`, global duplicates win, and the legacy documents are never edited. Migrate explicitly and non-destructively:
@@ -34,7 +38,7 @@ Install the official package separately (Jambavan does not install it):
 uv tool install mempalace==3.5.0
 ```
 
-Then opt in per call. Jambavan maps `scope → wing` and `collection → room`; `provider: "all"` keeps BM25 and vector results in separate sections rather than comparing their scores.
+Then opt in per call. Jambavan maps `scope → wing` and `collection → room`; `provider: "all"` shows the two providers in separate sections.
 
 ```text
 jambavan_memory_read { "query": "release decision", "provider": "mempalace", "scope": "project", "collection": "decisions" }

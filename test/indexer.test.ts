@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
@@ -190,8 +191,7 @@ test('JambavanIndex: reopening an existing DB back-fills the FTS index (migratio
     idx1.close();
 
     // Simulate a pre-FTS5 database: drop the fts table/triggers, leaving plain symbols rows.
-    const Database = require('better-sqlite3') as typeof import('better-sqlite3');
-    const raw = new Database(path.join(config.indexDir, 'symbols.db'));
+    const raw = new DatabaseSync(path.join(config.indexDir, 'symbols.db'));
     raw.exec('DROP TRIGGER IF EXISTS symbols_ai; DROP TRIGGER IF EXISTS symbols_ad; DROP TRIGGER IF EXISTS symbols_au; DROP TABLE IF EXISTS symbols_fts;');
     raw.close();
 
@@ -201,4 +201,58 @@ test('JambavanIndex: reopening an existing DB back-fills the FTS index (migratio
       assert.ok(results.some(r => r.symbol.name === 'preExisting'), 'FTS index should be back-filled from existing symbols rows');
     } finally { idx2.close(); }
   } finally { cleanup(); }
+});
+
+test('identifier words rank before prose, survive reopening and follow incremental edits', async () => {
+  const { config, root, cleanup } = mkTempConfig();
+  let idx = new JambavanIndex(config);
+  try {
+    const file = path.join(root, 'a.ts');
+    writeSrc(root, 'a.ts', 'export function buildHTTPResponse() { return 200; }');
+    writeSrc(root, 'b.ts', 'export function build() { return "how do we build the http response"; }');
+    await idx.index();
+    idx.close();
+    idx = new JambavanIndex(config);
+    for (const query of ['how do we build the http response?', 'http response', 'response', 'buildHTTPResponse']) {
+      assert.equal(idx.search(query, 1)[0]?.symbol.name, 'buildHTTPResponse', query);
+    }
+    writeSrc(root, 'a.ts', 'export function readAccountBalance() { return 0; }');
+    idx.indexFile(file, true);
+    assert.equal(idx.search('balance')[0]?.symbol.name, 'readAccountBalance');
+    assert.ok(!idx.search('response').some(r => r.symbol.name === 'buildHTTPResponse'));
+    idx.deleteFile(file);
+    assert.deepEqual(idx.search('account balance'), []);
+  } finally { idx.close(); cleanup(); }
+});
+
+test('migrates the pre-v3 symbols table and backfills identifier words without a rescan', async () => {
+  const { config, root, cleanup } = mkTempConfig();
+  let idx = new JambavanIndex(config);
+  try {
+    writeSrc(root, 'a.ts', 'export function handleBillingDispute() {}');
+    await idx.index();
+    idx.close();
+    const db = new DatabaseSync(path.join(config.indexDir, 'symbols.db'));
+    db.exec('DROP TRIGGER symbols_ai; DROP TRIGGER symbols_ad; DROP TRIGGER symbols_au; DROP TABLE symbols_fts; ALTER TABLE symbols DROP COLUMN words;');
+    db.close();
+    idx = new JambavanIndex(config);
+    assert.equal(idx.search('billing dispute')[0]?.symbol.name, 'handleBillingDispute');
+    assert.equal((await idx.index()).indexedFiles, 0);
+  } finally { idx.close(); cleanup(); }
+});
+
+test('a watcher error stops live updates without terminating the host and permits restart', async () => {
+  const { FileWatcher } = await import('../src/index/watcher');
+  const { config, cleanup } = mkTempConfig();
+  const idx = new JambavanIndex(config);
+  const watcher = new FileWatcher(idx, config);
+  try {
+    watcher.start();
+    watcher['watcher']!.emit('error', new Error('EMFILE'));
+    assert.equal(watcher.getStatus().running, false);
+    assert.match(watcher.getStatus().error!, /EMFILE/);
+    watcher.start();
+    assert.equal(watcher.getStatus().error, undefined);
+    assert.ok(watcher.getStatus().running);
+  } finally { watcher.stop(); idx.close(); cleanup(); }
 });

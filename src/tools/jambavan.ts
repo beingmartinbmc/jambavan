@@ -27,9 +27,10 @@ export function redactForSharing(value: string, config: JambavanConfig): string 
   }
 
   redacted = redacted
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[REDACTED_PRIVATE_KEY]')
     .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
     .replace(/\b(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|sk-(?:proj-)?[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g, '[REDACTED_SECRET]')
-    .replace(/((?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization)\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi, '$1[REDACTED]');
+    .replace(/((?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization)["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi, '$1[REDACTED]');
 
   return redacted;
 }
@@ -98,6 +99,7 @@ export function awakenReport(config: JambavanConfig, opts: { includeMemories?: b
 
   if (opts.includeMemories ?? true) {
     const docs = new MemoryArchive(config).list(scope)
+      .filter(doc => doc.frontmatter.type !== 'SessionTurn')
       .sort((a, b) => b.frontmatter.timestamp.localeCompare(a.frontmatter.timestamp))
       .slice(0, 10);
     parts.push('', `# Recalled memories: ${scope} (${docs.length})`);

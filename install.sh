@@ -15,12 +15,12 @@ printf "${BOLD}Jambavan install${RESET}\n\n"
 
 # --- Node version check -------------------------------------------------------
 if ! command -v node >/dev/null 2>&1; then
-  echo "Node.js >= 20.19.0 and < 27 is required. Install it from https://nodejs.org and re-run." >&2
+  echo "Node.js 22.16+ on 22.x or 24 through 26 is required. Install it from https://nodejs.org and re-run." >&2
   exit 1
 fi
 IFS=. read -r node_major node_minor _ <<< "$(node -p "process.versions.node")"
-if [ "$node_major" -lt 20 ] || { [ "$node_major" -eq 20 ] && [ "$node_minor" -lt 19 ]; } || [ "$node_major" -ge 27 ]; then
-  echo "Node.js >= 20.19.0 and < 27 is required (found $(node -v)). Install a supported version and re-run." >&2
+if [ "$node_major" -lt 22 ] || [ "$node_major" -eq 23 ] || { [ "$node_major" -eq 22 ] && [ "$node_minor" -lt 16 ]; } || [ "$node_major" -ge 27 ]; then
+  echo "Node.js 22.16+ on 22.x or 24 through 26 is required (found $(node -v)). Install a supported version and re-run." >&2
   exit 1
 fi
 ok "Node $(node -v)"
@@ -192,7 +192,7 @@ if [ "$found" -eq 0 ]; then
   warn "No supported agent found on this machine (looked for Claude Code, Codex CLI, Cursor, Continue)."
   echo "Install one, then re-run this script."
 else
-  echo "Activate: restart your agent(s), then call jambavan_awaken once."
+  echo "Activate: restart your agent(s), then call jambavan_doctor once."
   echo "Uninstall:"
   echo "  Claude Code: claude mcp remove jambavan"
   echo "  Codex CLI:   codex mcp remove jambavan"

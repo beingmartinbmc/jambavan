@@ -108,6 +108,7 @@ async function benchTools(): Promise<ToolTiming[]> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v != null) env[k] = v;
   env.JAMBAVAN_ROOT = proj;
+  env.JAMBAVAN_LEGACY_TOOLS = '1';
   env.JAMBAVAN_ALLOW_WRITE = '1';
   env.JAMBAVAN_ALLOW_BASH = '1';
   env.JAMBAVAN_MEMORY_HOME = path.join(proj, 'global-memory');
@@ -173,7 +174,7 @@ async function benchTools(): Promise<ToolTiming[]> {
   const id = stored.match(/ID:\s*(\S+)/)?.[1] ?? 'bench/bench-fact';
   await bench('jambavan_memory_read', { id });
   await bench('jambavan_memory_status', {});
-  await bench('jambavan_memory_read', { query: 'sky' });
+  await bench('jambavan_memory_read', { query: 'sky', scope: 'bench' });
   await bench('jambavan_memory_read', { scope: 'bench' });
   await benchOnce('jambavan_memory_mine_session', { text: 'Decision: use template strings.', scope: 'bench' });
   await benchOnce('jambavan_memory_forget', { id, mode: 'invalidate' });

@@ -161,16 +161,12 @@ export function getBaseAnalysis(root: string, base: string, files: ChangedFile[]
 export const REVIEW_PACK_TOOL_DEFS = [
   {
     name: 'jambavan_review_pack',
-    description: [
-      'Assemble a review pack for the current branch vs a base branch: touched files, the symbols',
-      'changed or deleted in them, their callers (via the knowledge graph), related test associations/references,',
-      'past failure records mentioning the same files, and risk flags (open rin debt, no matching test association). Call before',
-      'opening/updating a PR, or whenever asked "what changed" / "review this branch". Requires',
-      'jambavan_index to have been run at least once for symbol/caller/test/risk analysis.',
-    ].join(' '),
+    description: 'Review a branch for changed symbols, callers, tests, failures and risks. Use impact mode for transitive callers.',
     inputSchema: {
       type: 'object' as const,
       properties: {
+        mode: { type: 'string', enum: ['review', 'impact'], description: 'Defaults to review.' },
+        max_depth: { type: 'integer', minimum: 1, maximum: 5, description: 'Caller depth for impact mode (default 2).' },
         base: {
           type: 'string',
           description: 'Base ref to diff against (three-dot diff from merge-base to HEAD). Auto-detects main/master/origin variants if omitted.',

@@ -60,5 +60,5 @@ Pause patching, summarize what each attempt disproved, and agree on the next exp
 
 ## Jambavan workflow
 
-- Call `jambavan_failure_search` before retrying a failed command or approach; a prior record may contain useful evidence.
+- Call `jambavan_memory_read` with `type: "FailureRecord"` before retrying a failed command or approach; a prior record may contain useful evidence.
 - After resolving or pausing the bug, call `jambavan_failure_store` with the known root cause and specific do-not-retry advice so a later session can consult it.

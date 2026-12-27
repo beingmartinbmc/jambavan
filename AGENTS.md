@@ -78,44 +78,33 @@ If the explanation is longer than the diff, shorten the explanation.
 
 ## Jambavan workflow
 
-- Run `jambavan_index` before `jambavan_context`; context without an index is noise.
-- Run `jambavan_watch start` after indexing when the session will continue.
+- Use `jambavan_context` for focused questions. Code queries refresh the index automatically.
 - Prefer surgical patches over full-file rewrites.
-- Run `jambavan_debt_ledger` before release to audit accumulated `// rin:` debt.
+- Run `jambavan_review_pack` before release to audit accumulated `// rin:` debt.
 
 ## Jambavan MCP
 
 Jambavan is a local-first code index, project memory, failure ledger, and review assistant. It does not call an LLM and never uploads code. Use its MCP tools when they are available, and never invent a Jambavan result when the server is not.
 
-Requires jambavan >= 2.0.1. If `tools/list` still advertises `jambavan_graph_report` or `jambavan_memory_recall`, the host is pinned to a 1.x build — say so instead of guessing which names work.
+Use the nine-tool Jambavan 3 catalog. `JAMBAVAN_LEGACY_TOOLS=1` restores discovery of the older catalog.
 
 ### Session start
 
-1. `jambavan_doctor {}` **first** — read `Project root` and its `source` before anything else:
-   - **Root is the repo you are working in** → go to step 2.
-   - **`source: cwd-fallback`** — the root fell back to a home directory rather than a project, so every repository-bound tool is blocked (`jambavan_context`, `jambavan_index`, `jambavan_graph`, `jambavan_impact`, `jambavan_review_pack`, and the file tools). Bind with `jambavan_awaken { "root": "<absolute path to this repo>" }`.
-   - **Root is a different repo** → whether you can claim it depends on that root's `source`; see the next section.
-2. `jambavan_index {}` when the index is missing or stale, then `jambavan_watch { "action": "start" }` if the session will continue past a single edit.
-3. `jambavan_awaken {}` for the operating protocol and memory scope. Its output supersedes this rule if the two disagree.
+1. Call `jambavan_doctor {}` to verify the active root. For `cwd-fallback`, call `jambavan_doctor` again with the absolute repository path as `root`.
+2. Use `jambavan_memory_read` for relevant decisions and known failures.
+3. Use `jambavan_context` with an identifier or a focused question. Code queries refresh the index automatically.
 
-### One server, many workspaces
-
-Some hosts run a single Jambavan process for every open window — Cursor is one — so the project root is shared rather than per-workspace.
-
-A root that a model set through `jambavan_awaken` or `jambavan_index` (`source: tool-input`) can be re-pointed: bind the repo you want and the server stops the old watcher, closes the old index, and follows you. Two projects taking turns is normal and cheap once each has an index.
-
-A root that came from `JAMBAVAN_ROOT` (`source: env`), the host's `roots/list` (`client-roots`), or the server's own working directory (`cwd-project`) is immutable, and binding a different one fails with `root is already fixed by ...`. Do not retry that call. Either report that Jambavan is unavailable for this repo and fall back to host tools, or give the repo its own MCP entry with `JAMBAVAN_ROOT`.
+A `tool-input` root can be re-pointed within the original fallback boundary. Roots from `JAMBAVAN_ROOT`, `client-roots` and `cwd-project` are fixed. If one is wrong, use host tools or configure a separate MCP entry and reconnect.
 
 ### Retrieval
 
-- `jambavan_context { "query": "..." }` before broad searches or whole-file reads. Query **one identifier or symbol name**, not a sentence — multi-term natural-language queries return little. It also returns related symbols, which makes it the fastest way to find the siblings and call sites of a change.
-- `jambavan_graph` with an `action` of `report`, `query`, or `path` for structure. Inferred same-name edges are excluded unless `include_inferred` is true; treat those as hints and verify them before changing code.
-- `jambavan_impact` for the blast radius of branch changes, and `jambavan_review_pack` for review context.
-- Use the host's own search and read tools for literal text and to fill gaps that indexed context leaves.
+- `jambavan_graph` traces callers, callees and paths. Treat inferred edges as hints.
+- `jambavan_review_pack` describes branch changes. Set `mode: "impact"` for transitive callers.
+- Use the host's file tools for exact text and gaps in indexed context.
 
 ### Memory and failures
 
-- `jambavan_failure_search` before retrying a failed command, and `jambavan_failure_store` once you have diagnosed one. This is what stops a known dead end from costing time twice.
+- `jambavan_memory_read` with `type: "FailureRecord"` before retrying a failed command, and `jambavan_failure_store` once you have diagnosed one. This is what stops a known dead end from costing time twice.
 - `jambavan_memory_store` for durable project decisions. `jambavan_memory_read` is the single read path: `id` fetches one document and `query` runs a search.
 - `jambavan_memory_forget` defaults to a reversible `invalidate`; pass `mode: "delete"` only to destroy a document.
 - The `verify_gate` prompt before claiming a fix, build, test run, or requirement is complete.

@@ -19,6 +19,7 @@
 import * as fs   from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import { terms } from '../context/terms';
 import { ensureGeneratedStateDir } from '../config/jambavan.config';
 
 // ── OKF document shape ────────────────────────────────────────────────────────
@@ -34,6 +35,19 @@ export interface MemoryFrontmatter {
   source?:     string;           // optional: which file/session this came from
   supersedes?: string;           // optional: older OKF concept ID this memory replaces
   invalidated?: boolean;         // true when superseded/obsolete
+}
+
+export interface MemoryInput {
+  title:       string;
+  body:        string;
+  type?:       string;
+  description?: string;
+  tags?:       string[];
+  scope?:      string;
+  collection?: string;
+  source?:     string;
+  supersedes?: string;
+  timestamp?: string;
 }
 
 export interface MemoryDoc {
@@ -85,7 +99,7 @@ export function parseFrontmatter(raw: string): { frontmatter: MemoryFrontmatter;
     return line;
   };
 
-  const rawTags = yaml.match(/^tags:\s*(\[[^\]]*\])/m)?.[1] ?? '[]';
+  const rawTags = yaml.match(/^tags:\s*(\[.*\])$/m)?.[1] ?? '[]';
   let tags: string[] = [];
   try {
     const parsed = JSON.parse(rawTags);
@@ -118,10 +132,6 @@ export function parseFrontmatter(raw: string): { frontmatter: MemoryFrontmatter;
 // ── BM25 search ───────────────────────────────────────────────────────────────
 // rin: in-process BM25 over loaded docs; fine for <10k memories, add SQLite FTS5 if slower.
 
-function tokenize(text: string): string[] {
-  return text.toLowerCase().match(/\w{2,}/g) ?? [];
-}
-
 function bm25Score(
   query: string[],
   docTokens: string[],
@@ -152,22 +162,23 @@ export function collectionForType(type: string): string {
   return 'general';
 }
 
-export function searchMemoryDocs(
+export function searchMemoryDocs<T extends MemoryDoc>(
   query: string,
-  docs: MemoryDoc[],
+  docs: T[],
   limit = 10,
-): Array<{ doc: MemoryDoc; score: number }> {
+): Array<{ doc: T; score: number }> {
   if (docs.length === 0) return [];
-  const qTerms = tokenize(query);
+  const qTerms = terms(query, true);
   if (qTerms.length === 0) return docs.slice(0, limit).map(doc => ({ doc, score: 0 }));
 
   const corpus = docs.map(doc => {
     const { frontmatter: fm, body } = doc;
-    return tokenize([
+    return terms([
       ...Array(3).fill(fm.title),
       ...Array(2).fill(fm.tags.join(' ')),
       ...Array(2).fill(fm.description),
       ...Array(2).fill(fm.collection),
+      fm.source ?? '',
       body,
     ].join(' '));
   });
@@ -183,7 +194,7 @@ export function searchMemoryDocs(
     score: bm25Score(qTerms, corpus[i], avgL, df, n),
   }))
     .filter(result => result.score > 0)
-    .sort((a, b) => b.score - a.score)
+    .sort((a, b) => b.score - a.score || b.doc.frontmatter.timestamp.localeCompare(a.doc.frontmatter.timestamp))
     .slice(0, limit);
 }
 
@@ -209,22 +220,33 @@ export class MemoryStore {
    * Deduplicates by title within scope — overwrites an existing doc with the same title.
    * If a different title produces a colliding slug, disambiguates with a numeric suffix.
    */
-  store(opts: {
-    title:       string;
-    body:        string;
-    type?:       string;
-    description?: string;
-    tags?:       string[];
-    scope?:      string;
-    collection?: string;
-    source?:     string;
-    supersedes?: string;
-  }): string {
+  store(opts: MemoryInput): string {
+    return this.storeMany([opts])[0];
+  }
+
+  /** Rebuild the derived Markdown index once per affected scope, even for a long session. */
+  storeMany(inputs: MemoryInput[]): string[] {
+    const scopes = new Set<string>();
+    try {
+      return inputs.map(input => {
+        const id = this.save(input);
+        scopes.add(id.split('/')[0]);
+        return id;
+      });
+    } finally {
+      for (const scope of scopes) this.rebuildScopeIndex(scope);
+    }
+  }
+
+  private save(opts: MemoryInput): string {
     this.assertWritable();
     const scope = slugify(opts.scope ?? 'general');
-    let slug  = slugify(opts.title);
+    let slug = slugify(opts.title);
+    if (slug === 'index') slug = 'index-1';
+    if (opts.scope === '*') throw new Error('Choose a single scope for writes.');
+    if (opts.type && /[\r\n]/.test(opts.type)) throw new Error('Memory type must be a single line.');
 
-    const scopeDir = path.join(this.bundleRoot, scope);
+    const scopeDir = this.scopeDir(scope);
     fs.mkdirSync(scopeDir, { recursive: true });
 
     // Collision check: if file exists with a different title, disambiguate
@@ -247,6 +269,13 @@ export class MemoryStore {
 
     const id = `${scope}/${slug}`;
 
+    if (opts.supersedes) {
+      if (!opts.supersedes.startsWith(`${scope}/`) || !validId(opts.supersedes)) {
+        throw new Error('A replacement must reference a valid ID in the same scope.');
+      }
+      if (opts.supersedes === id) throw new Error('A memory cannot supersede itself.');
+    }
+
     const fm: MemoryFrontmatter = {
       type:        opts.type        ?? 'Memory',
       title:       opts.title,
@@ -254,15 +283,15 @@ export class MemoryStore {
       tags:        opts.tags        ?? [],
       scope,
       collection:  slugify(opts.collection ?? '', collectionForType(opts.type ?? 'Memory')),
-      timestamp:   new Date().toISOString(),
+      timestamp:   opts.timestamp ?? new Date().toISOString(),
       ...(opts.source ? { source: opts.source } : {}),
       ...(opts.supersedes ? { supersedes: opts.supersedes } : {}),
     };
 
-    fs.writeFileSync(filePath, `${serializeFrontmatter(fm)}\n\n${opts.body}\n`, 'utf-8');
+    writeDoc(filePath, fm, opts.body);
+    if (opts.supersedes) this.invalidate(opts.supersedes);
 
     this.appendLog({ action: 'store', id, title: opts.title });
-    this.rebuildScopeIndex(scope);
     return id;
   }
 
@@ -272,7 +301,8 @@ export class MemoryStore {
     const scope = slugify(targetScope);
     const sourceSlug = doc.id.slice(doc.id.lastIndexOf('/') + 1);
     const slug = slugify(sourceSlug);
-    const scopeDir = path.join(this.bundleRoot, scope);
+    if (slug === 'index') throw new Error('The index ID is reserved for the scope directory.');
+    const scopeDir = this.scopeDir(scope);
     fs.mkdirSync(scopeDir, { recursive: true });
 
     const filePath = path.join(scopeDir, `${slug}.md`);
@@ -289,9 +319,7 @@ export class MemoryStore {
       scope,
       collection: slugify(doc.frontmatter.collection, collectionForType(doc.frontmatter.type)),
     };
-    const tmpPath = `${filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpPath, `${serializeFrontmatter(frontmatter)}\n\n${doc.body.trimEnd()}\n`, 'utf8');
-    fs.renameSync(tmpPath, filePath);
+    writeDoc(filePath, frontmatter, doc.body.trimEnd());
     this.appendLog({ action: 'migrate', id, title: frontmatter.title });
     this.rebuildScopeIndex(scope);
     return id;
@@ -304,14 +332,15 @@ export class MemoryStore {
   // ── Read ────────────────────────────────────────────────────────────────────
 
   get(id: string): MemoryDoc | null {
-    const safeId = id.split('/').map(part => slugify(part)).join('/');
-    const filePath = path.join(this.bundleRoot, `${safeId}.md`);
+    if (!validId(id)) return null;
+    const [scope, slug] = id.split('/');
+    const filePath = path.join(this.scopeDir(scope), `${slug}.md`);
     return this.readDoc(filePath);
   }
 
   list(scope?: string, opts: { includeInvalidated?: boolean; collection?: string } = {}): MemoryDoc[] {
     if (scope) {
-      const scopeDir = path.join(this.bundleRoot, slugify(scope));
+      const scopeDir = this.scopeDir(slugify(scope));
       if (!fs.existsSync(scopeDir)) return [];
       return this.docsInDir(scopeDir, opts);
     }
@@ -344,29 +373,40 @@ export class MemoryStore {
     if (!doc) return false;
     doc.frontmatter.invalidated = true;
     if (reason) doc.body = `${doc.body.trimEnd()}\n\n> Invalidated: ${reason}\n`;
-    fs.writeFileSync(doc.filePath, `${serializeFrontmatter(doc.frontmatter)}\n\n${doc.body.trimEnd()}\n`, 'utf-8');
+    writeDoc(doc.filePath, doc.frontmatter, doc.body.trimEnd());
     this.appendLog({ action: 'invalidate', id, title: doc.frontmatter.title });
-    this.rebuildScopeIndex(doc.frontmatter.scope);
+    this.rebuildScopeIndex(id.split('/')[0]);
+    return true;
+  }
+
+  restore(id: string): boolean {
+    this.assertWritable();
+    const doc = this.get(id);
+    if (!doc?.frontmatter.invalidated) return false;
+    delete doc.frontmatter.invalidated;
+    writeDoc(doc.filePath, doc.frontmatter, doc.body.trimEnd());
+    this.appendLog({ action: 'restore', id, title: doc.frontmatter.title });
     return true;
   }
 
   delete(id: string): boolean {
     this.assertWritable();
-    const safeId = id.split('/').map(part => slugify(part)).join('/');
-    const filePath = path.join(this.bundleRoot, `${safeId}.md`);
+    if (!validId(id)) return false;
+    const [scope, slug] = id.split('/');
+    const filePath = path.join(this.scopeDir(scope), `${slug}.md`);
     if (!fs.existsSync(filePath)) return false;
     const doc = this.readDoc(filePath);
     fs.rmSync(filePath);
     if (doc) {
       this.appendLog({ action: 'delete', id, title: doc.frontmatter.title });
-      this.rebuildScopeIndex(doc.frontmatter.scope);
+      this.rebuildScopeIndex(id.split('/')[0]);
     }
     return true;
   }
 
   deleteByScope(scope: string): number {
     this.assertWritable();
-    const scopeDir = path.join(this.bundleRoot, slugify(scope));
+    const scopeDir = this.scopeDir(slugify(scope));
     if (!fs.existsSync(scopeDir)) return 0;
     const docs = this.docsInDir(scopeDir, { includeInvalidated: true });
     fs.rmSync(scopeDir, { recursive: true, force: true });
@@ -401,7 +441,7 @@ export class MemoryStore {
   // ── OKF index.md + log.md ────────────────────────────────────────────────────
 
   private rebuildScopeIndex(scope: string): void {
-    const scopeDir = path.join(this.bundleRoot, scope);
+    const scopeDir = this.scopeDir(scope);
     if (!fs.existsSync(scopeDir)) return;
     const docs = this.docsInDir(scopeDir, { includeInvalidated: true });
     const lines = ['# Memory Index\n'];
@@ -432,8 +472,17 @@ export class MemoryStore {
 
   // ── Internals ────────────────────────────────────────────────────────────────
 
+  private scopeDir(scope: string): string {
+    if (!/^[a-z0-9-]+$/.test(scope)) throw new Error('Invalid memory scope.');
+    const dir = path.join(this.bundleRoot, scope);
+    if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error('Refusing a symbolic link as a memory scope.');
+    }
+    return dir;
+  }
+
   private readDoc(filePath: string): MemoryDoc | null {
-    if (!fs.existsSync(filePath)) return null;
+    if (!fs.lstatSync(filePath, { throwIfNoEntry: false })?.isFile()) return null;
     const raw = fs.readFileSync(filePath, 'utf-8');
     const parsed = parseFrontmatter(raw);
     if (!parsed) return null;
@@ -461,10 +510,25 @@ export class MemoryStore {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function slugify(text: string, fallback?: string): string {
+function validId(id: string): boolean {
+  return /^[a-z0-9-]+\/[a-z0-9-]+$/.test(id) && !id.endsWith('/index');
+}
+
+/** Readers in another host must never see half a frontmatter block. */
+function writeDoc(file: string, fm: MemoryFrontmatter, body: string): void {
+  const tmp = `${file}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, `${serializeFrontmatter(fm)}\n\n${body}\n`, { flag: 'wx', mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+export function slugify(text: string, fallback?: string): string {
   return text
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 80) || fallback || crypto.randomBytes(4).toString('hex');
+    .slice(0, 80) || fallback || crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 }

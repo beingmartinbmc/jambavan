@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: ['20.19.0', 22, 24, 26]
+        node-version: ['22.16.0', 22, 24, 26]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -21,13 +21,7 @@ jobs:
       - run: npm ci
       - run: npm run docs-check
       - run: npm test
-      - name: Run coverage on Node 20
-        # Node 20 supports coverage collection, but not coverage include/threshold flags.
-        if: matrix.node-version == '20.19.0'
-        run: node --require ts-node/register --experimental-test-coverage --test test/*.test.ts
-      - name: Run coverage with thresholds
-        if: matrix.node-version != '20.19.0'
-        run: npm run coverage
+      - run: npm run coverage
 
   macos-smoke:
     name: Node 22 smoke (macOS)

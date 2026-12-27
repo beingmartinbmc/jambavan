@@ -9,7 +9,7 @@ import { mkTempConfig } from '../test-support/config';
 
 const command = path.resolve(__dirname, '../test-support/fake-mempalace-server.js');
 
-function adapter(mode = 'normal', extra: NodeJS.ProcessEnv = {}, timeoutMs = 2_000): MemPalaceAdapter {
+function adapter(mode = 'normal', extra: NodeJS.ProcessEnv = {}, timeoutMs = 10_000): MemPalaceAdapter {
   return new MemPalaceAdapter({
     command,
     timeoutMs,
@@ -112,7 +112,7 @@ test('invalid optional MemPalace command does not affect ordinary local memory',
   const invalid = new MemPalaceAdapter({ command: '' });
   try {
     const handlers = buildMemoryHandlers(config, invalid);
-    handlers.jambavan_memory_store({ title: 'Local only', body: 'still works', scope: 'proj' });
+    handlers.jambavan_memory_store({ title: 'Local only', body: 'still works' });
     assert.match(await handlers.jambavan_memory_search({ query: 'works' }), /Local only/);
     await assert.rejects(
       handlers.jambavan_memory_status({ provider: 'mempalace' }),

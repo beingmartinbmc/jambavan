@@ -21,6 +21,10 @@ npx jambavan review-pack --base origin/main --format json --max-files 200
 npx jambavan html-handoff --out /tmp/handoff.html --share-safe
 npx jambavan gui
 npx jambavan badges
+npx jambavan memory search "invoice total"
+npx jambavan memory get project/decision
+npx jambavan memory import codex task-1 < session.jsonl
+npx jambavan memory import codex task-1 --apply < session.jsonl
 npx jambavan memory migrate --root /path/to/repository
 ```
 

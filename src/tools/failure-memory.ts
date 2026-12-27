@@ -6,6 +6,7 @@
  */
 
 import * as crypto from 'crypto';
+import { boundedInt } from './registry';
 import { MemoryArchive } from '../memory/archive';
 import type { JambavanConfig } from '../config/jambavan.config';
 import { projectScope, redactForSharing } from './jambavan';
@@ -149,7 +150,7 @@ export const FAILURE_MEMORY_TOOL_DEFS = [
       type: 'object' as const,
       properties: {
         query: { type: 'string', description: 'Command name, error text, or symptom to search for.' },
-        scope: { type: 'string', description: 'Restrict to this scope. Omit for all.' },
+        scope: { type: 'string', description: 'Defaults to the current project. Use * for all scopes.' },
         limit: { type: 'number', description: 'Max results (default: 5).' },
       },
       required: ['query'],
@@ -190,16 +191,11 @@ export function buildFailureHandlers(config: JambavanConfig) {
       const query = String(input['query'] ?? '').trim();
       if (!query) return 'Error: query is required.';
 
-      const scope = input['scope'] ? String(input['scope']) : undefined;
-      const limit = input['limit'] ? Number(input['limit']) : 5;
-
-      // Search with the user's query directly — do NOT prepend 'failure' which
-      // would pollute BM25 scoring and cause false positives on any FailureRecord.
-      // The type filter ensures only FailureRecords are returned; BM25 ranking
-      // naturally pushes irrelevant results to the bottom.
-      const results = archive().search(query, { scope, limit: limit * 2 })
-        .filter(r => r.doc.frontmatter.type === 'FailureRecord')
-        .slice(0, limit);
+      const scope = String(input['scope'] || projectScope(config));
+      const limit = boundedInt(input['limit'], { min: 1, max: 100, fallback: 5 });
+      const results = archive().search(query, {
+        scope: scope === '*' ? undefined : scope, type: 'FailureRecord', limit,
+      });
 
       if (results.length === 0) return `No failure records found for: "${query}"`;
 

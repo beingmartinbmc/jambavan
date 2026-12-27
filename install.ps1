@@ -10,12 +10,12 @@ Write-Host "Jambavan install`n" -ForegroundColor White
 # --- Node version check -------------------------------------------------------
 $node = Get-Command node -ErrorAction SilentlyContinue
 if (-not $node) {
-  Write-Error "Node.js >= 20.19.0 and < 27 is required. Install it from https://nodejs.org and re-run."
+  Write-Error "Node.js 22.16+ on 22.x or 24 through 26 is required. Install it from https://nodejs.org and re-run."
   exit 1
 }
 $nodeVersion = [version](node -p "process.versions.node")
-if ($nodeVersion -lt [version]'20.19.0' -or $nodeVersion -ge [version]'27.0.0') {
-  Write-Error "Node.js >= 20.19.0 and < 27 is required (found $(node -v)). Install a supported version and re-run."
+if ($nodeVersion -lt [version]'22.16.0' -or $nodeVersion.Major -eq 23 -or $nodeVersion -ge [version]'27.0.0') {
+  Write-Error "Node.js 22.16+ on 22.x or 24 through 26 is required (found $(node -v)). Install a supported version and re-run."
   exit 1
 }
 Write-Host "  [ok] Node $(node -v)" -ForegroundColor Green
@@ -205,7 +205,7 @@ if (-not $found) {
   Write-Host "No supported agent found on this machine (looked for Claude Code, Codex CLI, Cursor, Continue)." -ForegroundColor Yellow
   Write-Host "Install one, then re-run this script."
 } else {
-  Write-Host "Activate: restart your agent(s), then call jambavan_awaken once."
+  Write-Host "Activate: restart your agent(s), then call jambavan_doctor once."
   Write-Host "Uninstall:"
   Write-Host "  Claude Code: claude mcp remove jambavan"
   Write-Host "  Codex CLI:   codex mcp remove jambavan"

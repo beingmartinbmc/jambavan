@@ -9,10 +9,8 @@ claude mcp add jambavan -- npx -y jambavan
 Restart Claude Code after registration and run `/mcp` to confirm Jambavan is active. Recommended first prompt in a repository session:
 
 ```text
-Call jambavan_doctor {} first. If it reports source: cwd-fallback, call jambavan_awaken { "root": "/absolute/path/to/repository" }; otherwise call jambavan_awaken {}. Then call jambavan_index {}, jambavan_watch { "action": "start" }, and jambavan_context { "query": "<task-specific identifier or focused question>" }. Store durable decisions with jambavan_memory_store { "title": "...", "body": "..." } and failed approaches with jambavan_failure_store.
+Call jambavan_doctor {} first. If it reports cwd-fallback, pass the absolute repository path as root to jambavan_doctor. Use jambavan_memory_read to find relevant decisions and failures, then jambavan_context with a focused question. Store durable decisions with jambavan_memory_store and failed approaches with jambavan_failure_store.
 ```
-
-The root-bearing `jambavan_awaken` both binds and awakens. A `tool-input` root can later be re-pointed inside the original fallback boundary; roots fixed by environment, MCP roots, or project cwd cannot.
 
 Source-mutating and shell tools are off by default. Jambavan still writes the code index under `<repo>/.jambavan/` and memories/failure records under `~/.jambavan/memory/`. Enable source mutation or shell execution only for trusted local sessions:
 

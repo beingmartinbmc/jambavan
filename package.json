@@ -1,6 +1,6 @@
 {
   "name": "jambavan",
-  "version": "2.0.2",
+  "version": "3.0.0",
   "mcpName": "io.github.beingmartinbmc/jambavan",
   "license": "MIT",
   "description": "Local-first MCP memory and code intelligence that helps coding agents recall repo context, decisions, failures, and review impact.",
@@ -9,15 +9,13 @@
     "jambavan": "dist/index.js"
   },
   "files": [
-    "dist",
-    "src",
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "!dist/self-check.*",
+    "!dist/tool-check.*",
     "assets/30-second-demo.gif",
-    "assets/30-second-demo.svg",
-    "assets/usage-screenshot.svg",
-    "assets/gui-screenshot.svg",
     "examples",
     "server.json",
-    ".github/social-preview.png",
     "ARCHITECTURE.md",
     "LICENSE"
   ],
@@ -44,7 +42,7 @@
     "review-pack"
   ],
   "engines": {
-    "node": ">=20.19.0 <27"
+    "node": "^22.16.0 || >=24 <27"
   },
   "publishConfig": {
     "access": "public"
@@ -63,14 +61,12 @@
     "unit": "node --require ts-node/register --test test/*.test.ts",
     "coverage": "node --require ts-node/register --experimental-test-coverage --test-coverage-include='src/**/*.ts' --test-coverage-lines=90 --test-coverage-branches=75 --test-coverage-functions=80 --test test/*.test.ts",
     "test": "npm run unit && npm run self-check && npm run tool-check",
+    "smoke:pack": "node scripts/smoke-pack.js",
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.30.0",
-    "better-sqlite3": "12.11.1",
-    "chokidar": "5.0.0",
-    "glob": "13.0.6",
-    "ignore": "7.0.5",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "ignore": "7.0.18",
     "js-tiktoken": "1.0.21",
     "tree-sitter": "0.21.1",
     "tree-sitter-go": "0.23.4",
@@ -81,14 +77,9 @@
     "tree-sitter-typescript": "0.23.2"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "7.6.13",
     "@types/node": "26.0.1",
     "ts-node": "10.9.2",
     "typescript": "^5.5.3"
-  },
-  "overrides": {
-    "fast-uri": "3.1.5",
-    "hono": "4.12.34"
   },
   "author": "beingmartinbmc",
   "repository": {

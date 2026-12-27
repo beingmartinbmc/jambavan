@@ -13,7 +13,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { ASTParser } from '../index/ast-parser';
 import type { JambavanConfig } from '../config/jambavan.config';
-import { redactForSharing } from './jambavan';
+import { projectScope, redactForSharing } from './jambavan';
 import { isLegacyMigrationCurrent, legacyManifest, legacyMemoryDir } from '../memory/archive';
 
 const ISSUE_URL = 'https://github.com/beingmartinbmc/jambavan/issues/new';
@@ -36,7 +36,7 @@ function checkRoot(config: JambavanConfig): string[] {
   if (config.rootSource === 'cwd-fallback') {
     lines.push(
       `  \u26a0 Project root is unresolved${looksLikeHome ? ' (fallback: $HOME)' : ''}; stateful MCP tools are blocked.`,
-      '    Pass an eligible root to jambavan_awaken or jambavan_index,',
+      '    Pass an eligible root to jambavan_doctor,',
       '    or set JAMBAVAN_ROOT=<project path> and reconnect.',
     );
   }
@@ -101,6 +101,7 @@ export function doctorReport(config: JambavanConfig, ctx: DoctorContext): string
     checkRoot(config),
     checkParsers(),
     checkGates(ctx),
+    [`Memory scope:     ${config.rootSource === 'cwd-fallback' ? 'global' : projectScope(config)}`],
     [`Token budget:     ${config.contextTokenBudget} tokens`],
     checkMemoryDir(config),
     checkLegacyMemory(config),

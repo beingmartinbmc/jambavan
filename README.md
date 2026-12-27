@@ -1,339 +1,245 @@
-<h1 align="center">Jambavan: local codebase memory for coding agents</h1>
+# Jambavan
 
-<p align="center"><em>Your coding agent forgets your repo every session. This is the fix.</em></p>
+**Pick up a coding task where the last agent left it.** Jambavan gives Codex, Claude Code, Cursor and other MCP clients a shared local record of project decisions, failed attempts and the code those decisions affect.
 
-<p align="center">
-  <a href="https://www.npmjs.com/package/jambavan"><img src="https://img.shields.io/npm/v/jambavan.svg" alt="npm version"></a>
-  <a href="https://nodejs.org"><img src="https://img.shields.io/node/v/jambavan.svg" alt="node version"></a>
-  <a href="https://github.com/beingmartinbmc/jambavan/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/beingmartinbmc/jambavan/ci.yml?branch=main" alt="CI status"></a>
-  <a href="https://www.npmjs.com/package/jambavan"><img src="https://img.shields.io/npm/dm/jambavan.svg" alt="downloads"></a>
-  <a href="https://github.com/beingmartinbmc/jambavan/blob/main/LICENSE"><img src="https://img.shields.io/npm/l/jambavan.svg" alt="license"></a>
-</p>
+Suppose a previous session changed how invoices are rounded. Ask your next agent *“Why do we round each line separately? Show me the implementation, its callers and the tests I should run.”* Jambavan can return the note with its source, ranked code excerpts, extracted relationships and likely tests. The agent can then check the evidence against the current checkout.
 
-Jambavan is a local-first [Model Context Protocol](https://modelcontextprotocol.io) server. It gives coding agents persistent, repository-aware context: an AST-backed symbol index, durable project decisions, a ledger of dead ends already tried, and branch review context.
+[Get started](#get-started) · [Import a session](#import-a-session) · [Search by meaning](#search-by-meaning) · [Upgrade from 2x](#upgrade-from-2x) · [Tool reference](#tool-reference)
 
-**No LLM calls. No telemetry. No code upload.** Source-mutating and shell tools are off unless you turn them on.
+![Illustration of a Jambavan session moving from project context to change review](./assets/30-second-demo.gif)
 
-## 60-second quick start
+<sub>Illustrative storyboard; exact output depends on the repository, host, and enabled tools.</sub>
 
-```bash
+## Get started
+
+Use **Node 24** for the same runtime as the release job. The package supports `Node ^22.16.0 || >=24 <27`. Jambavan uses Node’s built-in SQLite with FTS5. Tree-sitter grammars provide native parsing.
+
+Check the published version and run a health check inside your repository.
+
+```sh
+npm view jambavan version
+npx -y jambavan doctor
+```
+
+This README describes **3.0**. If the registry still shows 2.x, [run this checkout](#run-this-checkout) to try the new features. The commands below use the published package. For a reproducible installation, replace `jambavan` in the npx arguments with a published `jambavan@version`.
+
+### Codex
+
+```sh
+codex mcp add jambavan -- npx -y jambavan
+```
+
+For manual setup, add this entry to `~/.codex/config.toml`.
+
+```toml
+[mcp_servers.jambavan]
+command = "npx"
+args = ["-y", "jambavan"]
+```
+
+### Claude Code
+
+```sh
 claude mcp add jambavan -- npx -y jambavan
 ```
 
-Restart or reload the MCP host after registration. Then call the active MCP server in this order:
+The repository also ships a [Claude Code plugin](https://github.com/beingmartinbmc/jambavan/tree/main/plugins/jambavan). Choose one registration method so the client starts one server.
 
-```text
-jambavan_doctor {}
-```
+### Cursor
 
-If it reports `source: cwd-fallback`, bind the repository and awaken in one call:
-
-```text
-jambavan_awaken { "root": "/absolute/path/to/repository" }
-```
-
-Otherwise awaken without a root:
-
-```text
-jambavan_awaken {}
-```
-
-After either awaken call, index, watch, and request useful context:
-
-```text
-jambavan_index {}
-jambavan_watch { "action": "start" }
-jambavan_context { "query": "buildReviewPack" }
-```
-
-The root-bearing `jambavan_awaken` call already performs the awaken step, so do not call it twice. A `tool-input` root can later be re-pointed to another repository inside the original fallback directory; roots fixed by `JAMBAVAN_ROOT`, MCP `roots/list`, or a project cwd cannot be re-pointed.
-
-`jambavan_doctor` above inspects the active MCP process, including its resolved root, tool count, loaded index, and watcher. `npx jambavan doctor` is a separate, short-lived shell process: it is useful for launch-environment and parser checks, but it cannot report the active MCP server's in-memory index or watcher.
-
-## Supported hosts and languages
-
-Jambavan uses stdio MCP, so the same `npx -y jambavan` command works with any compatible host. Documented setup paths are:
-
-| Host | Registration |
-|---|---|
-| Claude Code | `claude mcp add jambavan -- npx -y jambavan` |
-| Codex CLI | `codex mcp add jambavan -- npx -y jambavan` |
-| Cursor | `~/.cursor/mcp.json` or project `.cursor/mcp.json` |
-| Continue | `~/.continue/config.yaml` (Agent mode) |
-| Other stdio MCP clients | command `npx`, args `-y`, `jambavan` |
-
-The index supports TypeScript, TSX, JavaScript, JSX, Python, Go, Rust, and Java. Supported extensions are `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.py`, `.go`, `.rs`, and `.java`.
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/beingmartinbmc/jambavan/main/assets/jambavan.png" alt="Ramayana-inspired Jambavan and Hanuman hero image showing local memory, codebase awareness, review packs, compact context, and privacy for MCP coding agents" width="820">
-</p>
-
-## Measured, not claimed
-
-This historical aggregate was produced with Jambavan `v2.0.0` against [react/react](https://github.com/react/react) at commit `9ceb1e7`: 4,615 files, 20,595 symbols, Node 24 on macOS arm64.
-
-| | Result |
-|---|---|
-| Context tokens vs reading every matching file | **9,207 instead of 261,816 — 96% less** |
-| Cold index | 8.5 s (552 files/s) |
-| Unchanged re-index | 1.2 s (7.2x faster) |
-| Context retrieval | 1.2–3.6 ms per query |
-| Tool schema your host pays for every request | 20 tools, 3,423 tokens (down from 38 tools / 5,680 in 1.x) |
-
-Re-run the same pinned methodology from a clean temporary directory:
-
-```bash
-WORKDIR="$(mktemp -d)"
-git clone --branch v2.0.0 --depth 1 https://github.com/beingmartinbmc/jambavan.git "$WORKDIR/jambavan"
-git init "$WORKDIR/react"
-git -C "$WORKDIR/react" remote add origin https://github.com/react/react.git
-git -C "$WORKDIR/react" fetch --depth 1 origin 9ceb1e7
-git -C "$WORKDIR/react" checkout --detach FETCH_HEAD
-cd "$WORKDIR/jambavan"
-npm ci
-npm run build
-JAMBAVAN_ROOT="$WORKDIR/react" node dist/benchmark.js
-```
-
-This re-runs the code and inputs; it does not recreate the original machine or timing conditions, so exact timings can differ. The historical aggregate says five auto-derived queries, but only four per-query rows survive in the [React proof card](https://github.com/beingmartinbmc/jambavan/blob/main/examples/proof-card-react.md). Those four rows do not sum to the aggregate, and the missing raw row is not reconstructed. The surviving rows still show the non-uniform result: one saved 99%, another only 42% because its matches lived in tiny fixture files. This is a retrieval benchmark; it measures token cost and latency, not task correctness.
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/beingmartinbmc/jambavan/main/assets/30-second-demo.gif" alt="Under-30-second Jambavan storyboard showing connection, indexing, context retrieval, repeat-failure guard, impact analysis, and review pack" width="820">
-  <br>
-  <sub>Not captured terminal output. Illustrative storyboard; exact output depends on the repository, host, and enabled tools. See the <a href="https://github.com/beingmartinbmc/jambavan/blob/main/examples/quickstart-transcript.md">reproducible quick-start transcript</a> for measured output.</sub>
-</p>
-
-## Why it exists
-
-Without an index or saved memory, rediscovering a project costs work proportional to the area searched: O(n) files opened, every session, forever. Jambavan persists that work. Index refresh still discovers and hashes candidate files in O(n files), but reparses only files whose content changed.
-
-In the Ramayana, before Hanuman's leap to Lanka, Jambavan reminds him of the strength he already possesses. This project borrows that metaphor narrowly: it restores access to knowledge that was already indexed or stored. It does not make a model smarter.
-
-The remaining Sanskrit names are descriptive: **mool kaaran** means root cause, **praman** means evidence, **yukti** means strategy, **vibhaajan** means decomposition, **Vibhishana Niti** means disciplined counsel or rules, **rin mochan** means debt release, and **sankshipta** means concise or compressed.
-
-## Install
-
-The installers attempt to register Jambavan only for hosts they can detect. Claude Code and Codex use their CLIs; Cursor requires an existing `~/.cursor` directory and valid JSON if the config already exists. Continue requires an existing `~/.continue` directory; the installer creates `config.yaml` only when it is absent and otherwise prints an entry for you to merge. A detected host can still reject registration, so review the installer result.
-
-On macOS, Linux, WSL, or Git Bash:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/beingmartinbmc/jambavan/main/install.sh | bash
-```
-
-On Windows, in PowerShell 5.1+:
-
-```powershell
-irm https://raw.githubusercontent.com/beingmartinbmc/jambavan/main/install.ps1 | iex
-```
-
-Needs Node >=20.19.0 <27. The scripts are designed to skip undetected hosts and preserve unrelated MCP entries, but registration remains conditional on each host and existing config being usable. As with any internet shell script, read it before piping it into a shell.
-
-### Manual registration
-
-Same MCP command everywhere: `npx -y jambavan`.
-
-| Host | Setup |
-|---|---|
-| Claude Code | `claude mcp add jambavan -- npx -y jambavan` |
-| Codex CLI | `codex mcp add jambavan -- npx -y jambavan` |
-| Cursor | add to `.cursor/mcp.json` |
-| Continue | add to `~/.continue/config.yaml` |
-| Any MCP client | command: `npx -y jambavan` |
-
-**Cursor** (`~/.cursor/mcp.json` global, or `.cursor/mcp.json` per project)
+Merge this entry into `.cursor/mcp.json` for one project or `~/.cursor/mcp.json` for all workspaces. Keep any other entries already in `mcpServers`.
 
 ```json
 {
   "mcpServers": {
-    "jambavan": { "command": "npx", "args": ["-y", "jambavan"] }
+    "jambavan": {
+      "command": "npx",
+      "args": ["-y", "jambavan"]
+    }
   }
 }
 ```
 
-**Continue** (`~/.continue/config.yaml`)
+Reload the client. Check `/mcp` in Codex or Claude Code, or open MCP settings in Cursor. Other clients can launch the same command over stdio. See the [Continue example](./examples/continue.md).
 
-```yaml
-name: Local config
-version: 1.0.0
-schema: v1
-mcpServers:
-  - name: Jambavan
-    command: npx
-    args:
-      - -y
-      - jambavan
-```
+### Try a first session
 
-Restart or reload the host after any config change, then follow the [60-second quick start](#60-second-quick-start), beginning with the MCP `jambavan_doctor`. Continue exposes MCP tools only in Agent mode.
+Paste this into your coding agent and substitute a feature from your repository.
 
-Check installed and published versions:
+> Call jambavan_doctor and check the project root. Use jambavan_memory_read to check past decisions. Use jambavan_context to find where invoice totals are calculated. Include related tests, cite file paths and memory IDs, and flag anything you could not verify.
 
-```bash
-npx jambavan --version
-npm view jambavan version
-```
-
-To uninstall, run `claude mcp remove jambavan` or `codex mcp remove jambavan`; for Cursor and Continue, delete the `jambavan` entry. Repository indexes under `<repo>/.jambavan/` and memory/failure documents under `~/.jambavan/memory/` are left intact.
-
-## The tools
-
-Jambavan advertises 20 tools by default. `JAMBAVAN_ALLOW_WRITE=1` adds `write_file`, `patch_file`, and `jambavan_compress_prompt` for 23; `JAMBAVAN_ALLOW_BASH=1` adds `bash` for 21; enabling both advertises up to 24. Every advertised tool costs your host model tokens on every request whether or not it is called, so the default surface stays small.
-
-| Group | Tools | What the agent gets |
-|---|---|---|
-| **Sight** | `jambavan_index`, `jambavan_context`, `jambavan_watch`, `jambavan_doctor` | AST-backed symbol index, token-budgeted context with bounded extracted call neighbors, optional heuristic test references and recent diff, live watching, and root health. |
-| **Bridge** | `jambavan_graph`, `jambavan_impact` | Code-graph report, query, and shortest path in one tool, plus changed-symbol inbound impact and heuristic test-file associations. |
-| **Memory** | `jambavan_memory_store`, `jambavan_memory_read`, `jambavan_memory_forget`, `jambavan_memory_mine_session`, `jambavan_memory_status` | Rootless local Markdown memory, logical collections, and explicit read-only MemPalace federation. |
-| **Failure memory** | `jambavan_failure_store`, `jambavan_failure_search` | Structured failure records plus an exact-command repeat guard in the opt-in `bash` tool. |
-| **Review** | `jambavan_review_pack` | Bounded branch review context: touched symbols, extracted caller candidates, heuristic test references, `rin` debt, and past failures. |
-| **Debt** | `jambavan_debt_ledger` | Harvests every deliberate-shortcut `// rin:` marker and flags the ones with no upgrade trigger. |
-| **Compression** | `jambavan_compress_prompt` | Deterministic prose shortening with protected spans for code, URLs, paths, versions, and env vars. Write-gated. |
-| **Awakening** | `jambavan_awaken` | Session protocol: what exists, when to use it, and this project's recent memories. |
-| **Hands** | `read_file`, `search`, `list_files`; opt-in `write_file`, `patch_file`, `bash` | Guarded project-root file, search, and shell tools. Mutating and shell tools are disabled unless enabled. |
-
-### Prompts
-
-The discipline protocols are static text with no repository access, so they ship as MCP **prompts** rather than tools — they cost nothing per request and appear as slash commands in hosts that support them.
-
-| Prompt | Use it |
-|---|---|
-| `root_cause` | Before debugging. Enforces observe → compare → hypothesize → fix; escalates at 3+ failed attempts. |
-| `verify_gate` | Before claiming tests pass, a build succeeds, or a bug is fixed. Demands fresh evidence. |
-| `strategy_plan` | Before multi-step work. Scales the plan to task size. |
-| `decompose_task` | When sub-units are genuinely independent. |
-| `dev_rules` | Vibhishana Niti: YAGNI first, stdlib before dependencies, shortest working diff. |
-
-## Recommended workflow
-
-1. Restart or reload the host after registration or config changes.
-2. `jambavan_doctor {}` to inspect the active MCP root, gates, storage, index, and watcher.
-3. If the source is `cwd-fallback`, call `jambavan_awaken { "root": "/absolute/path/to/repository" }`; otherwise call `jambavan_awaken {}`.
-4. `jambavan_index {}` then `jambavan_watch { "action": "start" }`.
-5. `jambavan_context { "query": "<identifier or focused question>" }` before touching unfamiliar code.
-6. `root_cause` / `verify_gate` / `strategy_plan` when debugging, claiming completion, or planning.
-7. Run the smallest relevant check.
-8. `jambavan_memory_store { "title": "...", "body": "...", "collection": "decisions" }` to persist durable context.
-9. `jambavan_failure_store` to record dead ends with root cause and do-not-retry advice.
-10. `jambavan_session_handoff {}` to hand off; pass `text` to import one back.
-
-## What the output looks like
-
-`jambavan_context` returns focused spans instead of whole files. This is an illustrative output shape, not captured output from the current repository:
+The tools below are MCP calls. Ask the agent to run them inside the client.
 
 ```text
-# Jambavan Context: "review pack"
-Symbols: 12 included, 18 dropped (budget: 8000 tokens)
-
-## src/tools/review-pack.ts: buildReviewPack
-kind: function · score: 0.92
-Uses git diff to list touched files, maps symbols from the index, adds callers via graph,
-heuristic test references via test-map, and risk flags for rin debt / missing tests / failures.
+jambavan_doctor {}
+jambavan_memory_read {"query":"invoice rounding"}
+jambavan_context {"query":"calculate invoice total","include_tests":true,"limit":5}
 ```
 
-`jambavan_review_pack { "base": "main" }` turns a branch into reviewer-oriented context. This example is illustrative:
+If the root is `cwd-fallback`, supply an absolute project path with `jambavan_doctor {"root":"/absolute/path/to/repo"}`. A tool-selected root can move within the original fallback directory. If the environment, client or working directory fixed the wrong root, set `JAMBAVAN_ROOT` in the server environment and reconnect.
+
+## Leave evidence for the next agent
+
+A useful memory records the decision, the reason and a way to check it. For example, in an invoicing project you could use these MCP calls.
 
 ```text
-# Jambavan Review Pack
-Base: main
-Touched files: src/mcp/server.ts, src/mcp/tool-aliases.ts
-
-src/mcp/server.ts
-- touched symbols: startServer, handleToolCall
-- callers: dist/index.js -> startServer
-- heuristic test references: test/tool-aliases.test.ts
-- risk flags: write-gated tool alias; verify disabled-tool listing
+jambavan_memory_store {"title":"Round invoice lines","type":"Decision","body":"Round each line before summing so the invoice matches the printed receipt.","tags":["billing"],"source":"PR-42"}
+jambavan_memory_read {"query":"invoice rounding","tag":"billing","type":"Decision"}
+jambavan_failure_store {"command":"npm run test:billing","symptom":"One-cent receipt mismatch","root_cause":"Rounded only the grand total","resolution":"Round each line first","status":"resolved"}
+jambavan_memory_read {"query":"receipt mismatch","type":"FailureRecord"}
 ```
 
-`jambavan_failure_search { "query": "timeout" }` surfaces a prior dead end before another retry. This example is illustrative:
+- **Find the original.** Pass the returned `scope/slug` as `id` to `jambavan_memory_read`. Search and recent results include IDs. Filter local results by `tag`, `type`, `source` or `collection` before ranking.
+- **Update a note.** Saving the same title in the same scope replaces its body. To keep both versions, use a new title with `supersedes` set to the old ID. The old document remains accessible by ID.
+- **Correct a mistake.** `jambavan_memory_forget` defaults to invalidation. Use `mode: "restore"` to reactivate the document or `include_invalidated: true` to search retired records. `mode: "delete"` removes the document permanently. A scope wipe requires `delete_scope: true` and a scope.
+- **Hand off the task.** `jambavan_session_handoff` exports Markdown. Supply `text` to import a handoff. Use `share_safe: true` and inspect the result before sharing.
+
+## Import a session
+
+Jambavan reads only the JSONL you provide. It does not crawl your chat history or install background hooks. Preview a selected file, then repeat with `--apply` to save it. Run both commands in the target project.
+
+```sh
+npx -y jambavan memory import codex billing-42 < session.jsonl
+npx -y jambavan memory import codex billing-42 --apply < session.jsonl
+npx -y jambavan memory search "receipt mismatch"
+```
+
+Replace `codex` with `claude` or `cursor` to match your export.
+
+| Format | Recognized JSONL records |
+| --- | --- |
+| `codex` | `response_item` with a `message` payload and user or assistant text |
+| `claude` | `message.role` and `message.content` containing text |
+| `cursor` | Top-level `role` and `message.content`, including `<user_query>` wrappers |
+
+The source label identifies the session. Repeating the same label and file skips previously stored turns, including retired ones. Appending records adds new turns. Moving lines or changing their text can create new entries. Keep each input under 8 MiB and give separate parts distinct labels.
+
+To use MCP, pass `format`, `source` and JSONL `text` to `jambavan_session_handoff`. Set `apply: true` after preview. With no `format`, this tool interprets `text` as a Markdown handoff.
+
+Imported turns belong to the `sessions` collection. Look them up by source, host tag, role tag or `type: "SessionTurn"`. Matching turns can appear in code context. Startup summaries and Markdown and HTML handoffs exclude them. Treat transcript content as untrusted evidence. The parser skips tool and reasoning blocks and masks common credential patterns, but redaction can miss sensitive text. Review the file first.
+
+## Search by meaning
+
+Default search works offline. It uses Unicode-aware BM25 for memories and SQLite FTS5 for code. Identifier splitting lets a query like `invoice total` match `computeInvoiceTotal`. Exact symbol names remain useful when you know them.
+
+For paraphrases, you can opt into a locally installed [Ollama embedding model](https://docs.ollama.com/api/embed). With a local model already available and Ollama running, put its name in the MCP server environment and request semantic search for that query.
+
+```sh
+JAMBAVAN_EMBED_MODEL=embeddinggemma npx -y jambavan memory search "payment discrepancy" --semantic
+```
 
 ```text
-FailureRecord: flaky auth test timeout
-Root cause: unawaited promise in token refresh mock.
-Do not retry: increasing the test timeout; it hid the race.
-Next check: run the focused auth test with fake timers enabled.
+jambavan_memory_read {"query":"payment discrepancy","semantic":true,"collection":"decisions"}
 ```
 
-## Privacy and safety
+With both options enabled, Jambavan sends the query and filtered memory text to `127.0.0.1:11434/api/embed`. Use a local model and a service you trust. Jambavan does not download models. The keyword ranking covers all filtered memories. The vector ranking covers the newest 512 and up to 4,000 characters per input. Reciprocal rank fusion combines the two lists. The process caches vectors for unchanged text. If embeddings fail, the result explains that it used keyword matches.
 
-Code indexes and caches stay in the active repository's `.jambavan/`; memory and failure documents live in `~/.jambavan/memory` by default. Both generated-state roots get a nested `.gitignore` with `*`. These operational writes still happen when source mutation is disabled.
+Already use MemPalace? Set `provider: "mempalace"` or `provider: "all"` on a memory read. The optional adapter launches `mempalace-mcp` only when requested. The combined view keeps the providers separate. See [memory and interchange](https://github.com/beingmartinbmc/jambavan/blob/main/docs/memory.md).
 
-Source-mutating and shell tools are not advertised unless you opt in:
+## How Jambavan fits alongside other memory tools
 
-| Tool(s) | Enable with |
-|---|---|
-| `write_file`, `patch_file`, `jambavan_compress_prompt` | `JAMBAVAN_ALLOW_WRITE=1` |
-| `bash` | `JAMBAVAN_ALLOW_BASH=1` |
+| Project | What it offers | What Jambavan 3 covers |
+| --- | --- | --- |
+| [MemPalace](https://github.com/MemPalace/mempalace) | Verbatim recall, semantic search and a knowledge graph for changing facts | Explicit MemPalace reads, project notes, replacement history and a symbol graph for code |
+| [Mem0](https://docs.mem0.ai/open-source/overview) | Configurable extraction, vector stores and rerankers for applications | Explicit writes, local filters and optional hybrid ranking for coding agents |
+| [Hugging Face Funes](https://huggingface.co/blog/funes) | Automatic session indexing, local embeddings and optional dataset sync | Selected JSONL imports with source labels and line numbers, plus local Markdown handoffs |
 
-Direct path arguments to file, search, and list tools, plus the `bash` working directory, are confined to `JAMBAVAN_ROOT` or the detected project root. The same guard refuses known secret-file basenames, extensions, and immediate parent directories unless `JAMBAVAN_ALLOW_SECRETS=1`. This is a direct-path guard, not content scanning, and it does not stop an enabled shell command from reading files.
+Jambavan does not run automatic fact extraction with a language model, synchronize a hosted dataset or install chat capture hooks. These are feature comparisons. Retrieval quality depends on the corpus, queries and model.
 
-`bash` uses a minimal no-color environment and blocks a few obvious footguns such as `rm -rf /`, `git reset --hard`, `git clean -fx`, and blind `curl | sh`. It redacts and stores failed-command records locally; once the same unresolved command fails unchanged again, a do-not-retry record can block another exact retry unless `retry_known_failure=true`. **These checks are not a security boundary.** Treat the tool like a local shell and sandbox the workspace if you need isolation.
+## Inspect a change
 
-MemPalace is never contacted during ordinary recall, context enrichment, or awakening — only when a memory read explicitly sets `provider`. See [memory docs](https://github.com/beingmartinbmc/jambavan/blob/main/docs/memory.md).
+The index uses Tree-sitter for TypeScript, TSX, JavaScript, Python, Go, Rust and Java, with regex fallback when a native parser is unavailable. Use `jambavan_doctor` to check which parsers loaded. Graph results prefer extracted relationships. Inferred edges require `include_inferred: true`.
 
-## Configuration
-
-| Env var | Default | Description |
-|---|---|---|
-| `JAMBAVAN_ROOT` | auto-detect | Project root to index and serve |
-| `JAMBAVAN_SCOPE` | Git-derived | Validated clone-independent scope override |
-| `JAMBAVAN_MEMORY_HOME` | `~/.jambavan/memory` | Override for the root-independent OKF archive |
-| `JAMBAVAN_MEMPALACE_COMMAND` | `mempalace-mcp` | Executable for explicit read-only MemPalace calls |
-| `JAMBAVAN_TOKEN_BUDGET` | `8000` | Max approximate `cl100k_base` tokens in `jambavan_context` |
-| `JAMBAVAN_DEV_MODE` | `full` | Default `dev_rules` level (`lite`, `full`, `ultra`) |
-| `JAMBAVAN_ALLOW_WRITE` | off | Registers `write_file`, `patch_file`, `jambavan_compress_prompt` |
-| `JAMBAVAN_ALLOW_BASH` | off | Registers `bash` |
-| `JAMBAVAN_ALLOW_OUTSIDE_ROOT` | off | Disables direct-path project-root containment |
-| `JAMBAVAN_ALLOW_SECRETS` | off | Allows direct paths matching the secret-file guard |
-| `JAMBAVAN_BASH_INHERIT_ENV` | off | Passes full host env to `bash` |
-| `JAMBAVAN_MAX_OUTPUT_CHARS` | `100000` | Global cap on tool output |
-| `JAMBAVAN_MAX_READ_BYTES` | `5242880` | Max file size `read_file` loads |
-
-## Upgrading from 1.x
-
-2.0 renamed the Sanskrit tool names to English and merged near-duplicate tools, cutting the advertised surface from 38 tools to 20 and the `tools/list` schema your host pays for on every request from 5,680 tokens to 3,423. **Every old name still works** — retired names are resolved internally, they are just no longer advertised, and `tool-check` fails the build if any of them stops dispatching.
-
-| Was | Now |
-|---|---|
-| `jambavan_mool_kaaran`, `root_cause` | `root_cause` prompt |
-| `jambavan_praman`, `verify_gate` | `verify_gate` prompt |
-| `jambavan_yukti`, `strategy_plan` | `strategy_plan` prompt |
-| `jambavan_vibhaajan`, `decompose_task` | `decompose_task` prompt |
-| `jambavan_vibhishana_niti`, `dev_rules` | `dev_rules` prompt |
-| `jambavan_rin_mochan` | `jambavan_debt_ledger` |
-| `jambavan_sankshipta` | `jambavan_compress_prompt` |
-| `jambavan_graph_report`, `_query`, `_path` | `jambavan_graph` |
-| `jambavan_diagnostics` | `jambavan_doctor` |
-| `jambavan_memory_get`, `_search`, `_recall` | `jambavan_memory_read` |
-| `jambavan_memory_invalidate`, `_delete` | `jambavan_memory_forget` |
-| `jambavan_session_export`, `_import` | `jambavan_session_handoff` |
-
-## Claude Code plugin
-
-This repo is also a Claude Code [plugin marketplace](https://code.claude.com/docs/en/plugin-marketplaces):
-
-```shell
-/plugin marketplace add beingmartinbmc/jambavan
-/plugin install jambavan@jambavan
+```text
+jambavan_graph {"action":"query","query":"computeInvoiceTotal","direction":"inbound"}
+jambavan_review_pack {"base":"origin/main","mode":"impact","max_depth":3}
+jambavan_review_pack {"base":"origin/main","include_worktree":true}
 ```
 
-## Documentation
+Use the branch you actually target in place of `origin/main`. For terminal output, an interactive graph or an HTML handoff, run the corresponding command below.
 
-- [Architecture and internals](https://github.com/beingmartinbmc/jambavan/blob/main/ARCHITECTURE.md)
-- [CLI reference — review packs, GUI, handoffs, badges](https://github.com/beingmartinbmc/jambavan/blob/main/docs/cli.md)
-- [Memory, scopes, and MemPalace](https://github.com/beingmartinbmc/jambavan/blob/main/docs/memory.md)
-- [Troubleshooting](https://github.com/beingmartinbmc/jambavan/blob/main/docs/troubleshooting.md)
-- [Measured proof card (react/react)](https://github.com/beingmartinbmc/jambavan/blob/main/examples/proof-card-react.md)
-- Host setup: [Claude Code](https://github.com/beingmartinbmc/jambavan/blob/main/examples/claude-code.md) · [Cursor](https://github.com/beingmartinbmc/jambavan/blob/main/examples/cursor.md) · [Codex CLI](https://github.com/beingmartinbmc/jambavan/blob/main/examples/codex.md) · [Continue](https://github.com/beingmartinbmc/jambavan/blob/main/examples/continue.md)
-
-## Contributing
-
-Read [CONTRIBUTING.md](https://github.com/beingmartinbmc/jambavan/blob/main/CONTRIBUTING.md) before proposing a change. Use the issue forms for bugs and focused feature requests, and report vulnerabilities privately through [SECURITY.md](https://github.com/beingmartinbmc/jambavan/blob/main/SECURITY.md).
-
-```bash
-npm run docs-check && npm run lint && npm test && npm run coverage
+```sh
+npx -y jambavan review-pack --base origin/main --include-worktree --format json
+npx -y jambavan gui
+npx -y jambavan html-handoff --out handoff.html --share-safe
 ```
 
----
+The graph can miss dynamic calls. Test associations identify files worth running. Only a test run can establish whether they pass. [Review example](./examples/review-pack.md) · [Outcome evaluation](./examples/outcome-evaluation.md)
 
-<p align="center"><sub>If local project context helps your agent start with less rediscovery, star the repo so more MCP users find it.</sub></p>
+## Tool reference
+
+The server advertises **nine tools** by default. Code queries automatically refresh the local index, so a new client can start with a single question.
+
+| Tool | When to use it |
+| --- | --- |
+| `jambavan_doctor` | Verify or select the root and check parser and permission settings. |
+| `jambavan_context` | Retrieve code, nearby symbols, related memories and optional tests or Git history. |
+| `jambavan_graph` | Follow callers, callees or a path between two symbols. |
+| `jambavan_review_pack` | Review a diff or use `mode: "impact"` for transitive callers. |
+| `jambavan_memory_read` | Fetch, search or recall records. Use `status: true` for counts. |
+| `jambavan_memory_store` | Record a decision or supersede an earlier one. |
+| `jambavan_memory_forget` | Retire, restore or delete a record. |
+| `jambavan_failure_store` | Record a failed command, evidence, resolution and retry advice. |
+| `jambavan_session_handoff` | Export or import a Markdown handoff or ingest conversation JSONL. |
+
+Clients with prompt support can invoke `root_cause`, `verify_gate`, `strategy_plan`, `decompose_task` and `dev_rules`. Older tool names still dispatch. The [architecture guide](./ARCHITECTURE.md) lists aliases and implementation details.
+
+## Storage and permissions
+
+Code indexes live in `<repo>/.jambavan/`. Memories and failures live in Markdown files under `~/.jambavan/memory/<scope>/`. Indexing and memory operations write local state. Source edits and shell execution start disabled. The host decides which tool output reaches its model.
+
+Set variables in the server's launch environment. Jambavan does not automatically load `.env`.
+
+| Variable | Default and purpose |
+| --- | --- |
+| `JAMBAVAN_ROOT` | Auto-detect the project. Set an absolute directory to pin it. |
+| `JAMBAVAN_SCOPE` | Derive a scope from Git identity or the project path. Set a lowercase slug to share a scope deliberately. |
+| `JAMBAVAN_MEMORY_HOME` | `~/.jambavan/memory`. Use separate directories to isolate unrelated archives. |
+| `JAMBAVAN_TOKEN_BUDGET` | 8,000 estimated tokens for code context, including related memories. |
+| `JAMBAVAN_EMBED_MODEL` | Unset. Enables an explicit semantic query against local Ollama. |
+| `JAMBAVAN_ALLOW_WRITE` | Set to `1` for `write_file`, `patch_file` and `jambavan_compress_prompt`. |
+| `JAMBAVAN_ALLOW_BASH` | Set to `1` to allow `bash` commands with the server user's privileges. |
+| `JAMBAVAN_MAX_READ_BYTES` | 5 MiB per `read_file` call. |
+| `JAMBAVAN_MAX_OUTPUT_CHARS` | 100,000 characters for capped tool responses. |
+
+Keep `JAMBAVAN_ALLOW_OUTSIDE_ROOT`, `JAMBAVAN_ALLOW_SECRETS` and `JAMBAVAN_BASH_INHERIT_ENV` disabled unless you understand what they expose. File guards do not sandbox a shell. [Security policy](https://github.com/beingmartinbmc/jambavan/blob/main/SECURITY.md)
+
+## Upgrade from 2.x
+
+Set `JAMBAVAN_LEGACY_TOOLS=1` if a host still needs the 20-tool catalog. It restores `read_file`, `search` and `list_files` plus discovery of `jambavan_awaken`, `jambavan_index`, `jambavan_watch`, `jambavan_impact`, `jambavan_debt_ledger`, `jambavan_memory_mine_session`, `jambavan_memory_status` and `jambavan_failure_search`. Source writes and shell access still require separate opt-ins.
+
+1. **Check scope defaults.** Memory search, recent recall and failure search now use the active project. Unbound memory reads use `global`. Set `scope: "*"` for an intentional cross-project query or pass a specific scope. An explicit ID still addresses its own scope. Scopes organize results and do not enforce access control.
+2. **Review replacement calls.** A `supersedes` link now retires the prior local record in that scope. Use a distinct title. Use `mode: "restore"` if you need the old record active again.
+3. **Reconnect your clients.** The SQLite index upgrades on open. Existing Markdown stays readable. For legacy repository-local notes, preview `npx -y jambavan memory migrate` before adding `--apply`. The source is retained.
+
+## Troubleshooting
+
+- **The editor cannot find Node.** Use the absolute path from `command -v node` as `command` and the absolute path to `dist/index.js` as the only argument, or add the Node bin directory to the MCP server's `PATH`.
+- **SQLite reports missing FTS5.** Use an official Node 24 build and check the Node binary selected by the editor.
+- **A legacy watcher stopped.** Inspect `jambavan_watch {"action":"status"}`. Code queries resume incremental scans when the watcher is offline.
+- **Search looks empty.** Check the active root and scope, then check `jambavan_memory_read {"status":true}`. Use `jambavan_memory_read` with an ID to inspect a retired note.
+
+[More troubleshooting](https://github.com/beingmartinbmc/jambavan/blob/main/docs/troubleshooting.md) · [CLI reference](https://github.com/beingmartinbmc/jambavan/blob/main/docs/cli.md)
+
+## Run this checkout
+
+```sh
+npm ci
+npm run build
+node dist/index.js doctor
+```
+
+Configure your host to launch `node` with the absolute path to the built `dist/index.js`, then restart it. For example, `codex mcp add jambavan -- node /absolute/path/to/jambavan/dist/index.js`. Use `node dist/index.js` in place of `npx -y jambavan` for local CLI commands.
+
+```sh
+npm run lint
+npm run docs-check
+npm run installer-check
+npm test
+npm run coverage
+npm run smoke:pack
+```
+
+The smoke test packs the project, installs it in a temporary directory and exercises the installed CLI and MCP protocol. It needs registry access. See [Contributing](https://github.com/beingmartinbmc/jambavan/blob/main/CONTRIBUTING.md) for release checks.
+
+[MIT license](./LICENSE)

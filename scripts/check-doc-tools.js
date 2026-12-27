@@ -66,7 +66,7 @@ if (missingFromReadme.length) {
 
 // --- 5. Keep the marketplace summary aligned without turning it into a tool catalog ---
 const pluginDesc = pluginJson.description || '';
-const pluginClaims = ['Twenty tools', 'write_file', 'patch_file', 'prompt compression', 'bash', 'opt-in'];
+const pluginClaims = ['Nine tools', 'write_file', 'patch_file', 'prompt compression', 'bash', 'opt-in'];
 const missingPluginClaims = pluginClaims.filter(claim => !pluginDesc.includes(claim));
 if (missingPluginClaims.length) {
   throw new Error(`plugins/jambavan/.claude-plugin/plugin.json description is missing surface claims:\n  ${missingPluginClaims.join('\n  ')}`);
@@ -74,7 +74,7 @@ if (missingPluginClaims.length) {
 
 // --- 6. Keep release and MCP Registry metadata aligned ---
 const expectedMcpName = 'io.github.beingmartinbmc/jambavan';
-const expectedNodeRange = '>=20.19.0 <27';
+const expectedNodeRange = '^22.16.0 || >=24 <27';
 const versions = [
   ['package-lock.json', packageLock.version],
   ['package-lock.json root package', packageLock.packages?.['']?.version],

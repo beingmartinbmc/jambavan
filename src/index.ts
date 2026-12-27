@@ -34,6 +34,8 @@ import { loadConfig } from './config/jambavan.config';
 import { detectHost, doctorIssueReport, doctorReport } from './tools/doctor';
 import { JambavanIndex } from './index/indexer';
 import { harvestRin } from './tools/vibhishana-niti';
+import { buildMemoryHandlers } from './tools/memory';
+import { maxTranscriptBytes } from './memory/transcript';
 import { MemoryArchive } from './memory/archive';
 import { projectScope } from './tools/jambavan';
 import type { BenchmarkReport } from './benchmark';
@@ -64,11 +66,37 @@ if (args[0] === 'evaluate') {
   }
 }
 
-if (args[0] === 'memory') {
-  if (args[1] !== 'migrate') {
-    process.stderr.write('Usage: jambavan memory migrate [--root <path>] [--apply]\n');
-    process.exit(2);
+async function memoryCommand([action, value, label, flag, ...extra]: string[]): Promise<string> {
+  const h = buildMemoryHandlers(loadConfig());
+  if (action === 'search' && value?.trim() && (label === undefined || label === '--semantic') && flag === undefined && !extra.length) {
+    return h.jambavan_memory_read({ query: value, semantic: label === '--semantic' });
   }
+  if (action === 'get' && value && label === undefined) return h.jambavan_memory_read({ id: value });
+  if (action === 'import' && value && label && (flag === undefined || flag === '--apply') && !extra.length) {
+    if (process.stdin.isTTY) throw new Error('Pipe a JSONL transcript on stdin.');
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    for await (const chunk of process.stdin) {
+      bytes += chunk.length;
+      if (bytes > maxTranscriptBytes) throw new Error('Transcript exceeds 8 MiB.');
+      chunks.push(chunk);
+    }
+    if (!bytes || value === 'text' || label.startsWith('--')) throw new Error('Expected codex, claude or cursor JSONL on stdin.');
+    return h.jambavan_memory_mine_session({
+      format: value, source: label, text: Buffer.concat(chunks).toString('utf8'), apply: flag === '--apply',
+    });
+  }
+  throw new Error('Usage: jambavan memory search "query" [--semantic] | get <id> | import <codex|claude|cursor> <label> [--apply] | migrate [--root <path>] [--apply]');
+}
+
+if (args[0] === 'memory' && args[1] !== 'migrate') {
+  memoryCommand(args.slice(1)).then(text => console.log(text)).catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}
+
+if (args[0] === 'memory' && args[1] === 'migrate') {
   try {
     let root = process.cwd();
     let apply = false;
@@ -344,30 +372,15 @@ are disabled by default; index and memory tools still write local .jambavan stat
 
 Jambavan exposes these MCP tools to the host model:
 
-  jambavan_awaken        Return Jambavan startup protocol + recent project memories
-  jambavan_index         Build / refresh the codebase index (tree-sitter, incremental)
-  jambavan_context       Return budgeted symbols, project memories, and extracted callers/callees
-  jambavan_watch         Start / stop live file watcher (incremental re-index on save)
-  jambavan_graph         Graph report / query / shortest path; inferred edges are opt-in
-  jambavan_debt_ledger   Harvest rin comments into a tracked debt ledger
-  jambavan_doctor        One-shot health check: root, parsers, gates, memory dir, index, CI
-  jambavan_review_pack   Review pack for the current branch: touched symbols/callers/tests/failures/risk
-  jambavan_impact        Trace changed symbols to inbound callers and associated tests
-
-  jambavan_memory_store  Persist a memory as an OKF markdown document
-  jambavan_memory_read   Fetch by id, BM25 search by query, or recall the most recent
-  jambavan_memory_mine_session  Mine durable facts from pasted transcript/log text
-  jambavan_memory_forget Invalidate a memory (default, keeps history), or delete with mode=delete
-  jambavan_memory_status Active-memory statistics by scope
-
-  jambavan_failure_store Store a failure record; bash failures are also recorded automatically
-  jambavan_failure_search Search failures; exact unresolved bash retries are blocked by default
-
-  jambavan_session_handoff Export a portable handoff document, or import one by passing text
-
-  read_file            Read a file (with optional line range)
-  search               Ripgrep-powered code search
-  list_files           List directory contents
+  jambavan_doctor          Check project root, parsers, permissions and storage
+  jambavan_context         Find code, related symbols, project evidence and tests
+  jambavan_graph           Trace callers, callees, hotspots and paths
+  jambavan_review_pack     Review a branch or trace impact with mode=impact
+  jambavan_memory_store    Record or supersede a project decision
+  jambavan_memory_read     Recall, filter or search notes and failures
+  jambavan_memory_forget   Invalidate, restore or permanently delete a memory
+  jambavan_failure_store   Record a failed approach and its resolution
+  jambavan_session_handoff Transfer a Markdown handoff or import host JSONL
 
   Opt-in tools:
   write_file, patch_file, jambavan_compress_prompt  Require JAMBAVAN_ALLOW_WRITE=1
@@ -381,7 +394,7 @@ MCP prompts (discipline protocols — no repo access, so they cost no tool schem
   decompose_task   Parallel work decomposition (when units are independent)
   dev_rules        Efficient senior-dev mode (lite / full / ultra)
 
-All pre-2.0 tool names still work; they are resolved internally, just not advertised.
+Set JAMBAVAN_LEGACY_TOOLS=1 for the previous catalog, including read_file, search, list_files,\njambavan_awaken, jambavan_index, jambavan_watch, jambavan_impact, jambavan_debt_ledger,\njambavan_memory_status, jambavan_memory_mine_session and jambavan_failure_search.
 
 Direct CLI commands
 -------------------
@@ -393,18 +406,19 @@ Direct CLI commands
   jambavan evaluate --baseline <json> --jambavan <json> [--format json|markdown]
   jambavan bridge --to mempalace [--out <dir>] [--scope <scope>]
   jambavan bridge --from mempalace [--in <dir>]
+  jambavan memory search "query" [--semantic]
+  jambavan memory get <id>
+  jambavan memory import <codex|claude|cursor> <label> [--apply] < session.jsonl
   jambavan memory migrate [--root <path>] [--apply]
   jambavan handoff --write-pr-template [--scope <scope>] [--share-safe] [--post]
   jambavan --version
 
 Typical workflow
 ----------------
-  1. jambavan_awaken             ← recall protocol + recent project memories
-  2. jambavan_index              ← index the project once
-  3. jambavan_watch start        ← keep index live while you edit
-  4. jambavan_context            ← get relevant context on demand
-  5. jambavan_memory_store       ← persist key decisions / facts
-  6. jambavan_memory_read        ← restore context at session start
+  1. jambavan_doctor         Check the active root
+  2. jambavan_memory_read    Find related decisions and failures
+  3. jambavan_context        Get current code and tests (automatic indexing)
+  4. jambavan_memory_store   Record the rationale for the next session
 
 Registration
 ------------
@@ -431,7 +445,7 @@ Environment:
   JAMBAVAN_ROOT=<path>         Override project root (default: auto-detected)
   JAMBAVAN_SCOPE=<slug>        Clone-independent shared memory scope (lowercase letters, numbers, hyphens)
   JAMBAVAN_TOKEN_BUDGET=<n>    Max tokens in jambavan_context results (default: 8000)
-  JAMBAVAN_MEMORY_HOME=<path>  Root-independent memory archive (default: ~/.jambavan/memory)
+  JAMBAVAN_EMBED_MODEL=<model>  Enable --semantic with the local Ollama service\n  JAMBAVAN_MEMORY_HOME=<path>  Root-independent memory archive (default: ~/.jambavan/memory)
   JAMBAVAN_DEV_MODE=<level>    Default Vibhishana Niti level: lite | full | ultra (default: full)
   JAMBAVAN_ALLOW_WRITE=1       Advertise write_file, patch_file, and jambavan_compress_prompt
   JAMBAVAN_ALLOW_BASH=1        Advertise bash

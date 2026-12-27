@@ -64,9 +64,9 @@ Jambavan provides the *capability* to do it, with codebase awareness and persist
 
 ## Tools exposed via MCP
 
-Jambavan advertises 20 tools by default. Enabling writes adds `write_file`, `patch_file`, and `jambavan_compress_prompt`; enabling shell adds `bash`; enabling both produces the maximum 24-tool surface. The five counsel protocols are MCP prompts and do not count as advertised tools.
+The default catalog has nine tools. `jambavan_doctor` verifies the root and accepts an absolute `root` for an unresolved workspace. `jambavan_context`, `jambavan_graph` and `jambavan_review_pack` refresh the code index automatically. The other five tools cover memory reads, stores and retirement, failure records and session handoff.
 
-Canonical session startup is: restart/reload the host after config changes, call MCP `jambavan_doctor {}`, bind with `jambavan_awaken { "root": "/absolute/path" }` only when doctor reports `cwd-fallback` (otherwise `jambavan_awaken {}`), then call `jambavan_index {}`, `jambavan_watch { "action": "start" }`, and a focused `jambavan_context` query. A root-bearing awaken call both binds and awakens.
+The reference below includes compatibility tools. `JAMBAVAN_LEGACY_TOOLS=1` restores the 20-tool catalog, including the generic file tools. Older native calls remain dispatchable by name. Write and shell permissions are independent of catalog choice.
 
 The index supports TypeScript/TSX, JavaScript/JSX, Python, Go, Rust, and Java through `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.py`, `.go`, `.rs`, and `.java` files.
 
@@ -154,7 +154,7 @@ Both are built on the writable side of `MemoryArchive` — a failure record is a
 |---|---|
 | `jambavan_review_pack` | Diff the current branch vs a base ref, intersect added/changed line ranges with indexed symbols, then report callers, heuristic path/name-based test references, debt, and failure risk. Optional `include_worktree` adds staged, unstaged, and untracked changes. |
 
-Pure composition — no new subsystem. Requires `jambavan_index` to have run at least once; without an index it still returns the raw touched-file list. The CLI wrapper `jambavan review-pack --format json` reuses the same primitives and emits `{ base, touchedCount, analyzedCount, truncated, files, rinMarkers, failures }` for CI/PR comments; `rinMarkers` is filtered to touched files only.
+Pure composition — no new subsystem. The MCP entry point refreshes the index before review. Use `mode="impact"` for caller traversal. The CLI wrapper `jambavan review-pack --format json` reuses the same primitives and emits `{ base, touchedCount, analyzedCount, truncated, files, rinMarkers, failures }` for CI/PR comments; `rinMarkers` is filtered to touched files only.
 
 ### Awaken
 
@@ -187,13 +187,13 @@ pre-2.0 callers and hosts without prompt support still work.
 
 ### File system & shell
 
-Source-reading tools are always registered. Source-mutating and shell tools are **opt-in** (see [Safety](#safety)) — when disabled they are not registered, so the host never sees them. Other MCP tools may still write Jambavan's own local state.
+Generic source-reading tools require the legacy catalog. Source-mutating and shell tools are **opt-in** (see [Safety](#safety)) — when disabled they are not registered, so the host never sees them. Other MCP tools may still write Jambavan's own local state.
 
 | Tool | Default | Purpose |
 |---|---|---|
-| `read_file` | on | Read a file, optionally a line range (refuses files > `JAMBAVAN_MAX_READ_BYTES`) |
-| `search` | on | Ripgrep-powered regex search across the codebase |
-| `list_files` | on | Explore directory structure |
+| `read_file` | legacy | Read a file, optionally a line range (refuses files > `JAMBAVAN_MAX_READ_BYTES`) |
+| `search` | legacy | Ripgrep-powered regex search across the codebase |
+| `list_files` | legacy | Explore directory structure |
 | `write_file` | `JAMBAVAN_ALLOW_WRITE=1` | Write or overwrite a file |
 | `patch_file` | `JAMBAVAN_ALLOW_WRITE=1` | Surgical find-and-replace (token-efficient) |
 | `jambavan_compress_prompt` | `JAMBAVAN_ALLOW_WRITE=1` | Compress prose in place (writes the file — hence gated) |
@@ -293,7 +293,7 @@ src/
 │   ├── indexer.ts            # SQLite symbol index, FTS5/LIKE search, full/incremental indexing
 │   ├── ast-parser.ts         # Symbol extractor (tree-sitter + regex fallback)
 │   ├── file-cache.ts         # SQLite: file hash → indexed state (incremental)
-│   ├── watcher.ts            # chokidar: watch for changes
+│   ├── watcher.ts            # Node fs.watch and per-path coalescing
 │   └── test-map.ts           # Heuristically associates symbols/files with test references
 │
 ├── knowledge/
@@ -358,7 +358,7 @@ Host model calls jambavan_context { "query": "auth middleware" }
          │
          ▼
   JambavanIndex.search(query, limit=30)
-  ├─ SQLite FTS5/BM25 search over symbol names + content
+  ├─ Node SQLite FTS5/BM25 search over names, identifier words and content
   ├─ LIKE fallback for tokenizer edge cases or FTS5 errors
   └─ Re-rank exact/prefix name matches ahead of BM25 order
          │
@@ -408,14 +408,18 @@ jambavan_memory_read { "query": "graphql rationale", "scope": "my-project" }
          ▼
   MemoryArchive.search()
   ├─ Load global docs plus eligible read-only legacy docs
-  ├─ Filter by optional scope and collection
-  ├─ Build BM25 corpus (title x3, tags x2, description x2, collection x2, body x1)
+  ├─ Filter by project scope, collection, source, tag and type
+  ├─ Build BM25 corpus (title x3, tags x2, description x2, collection x2, source x1, body x1)
   └─ Rank and return top-k
 ```
 
 Project scope identity is derived in this order: validated `JAMBAVAN_SCOPE`; normalized Git remote path plus the initial commit; initial commit plus repository basename when no remote exists; or the historical absolute-path hash for a non-Git directory. Only a sanitized basename and digest appear in the scope. Raw remotes, credentials, and absolute paths are never project identifiers.
 
 When the default global archive is active, `MemoryArchive` can read an active repository's legacy `.jambavan/memory` store without changing it. Legacy `general` and old path-derived project scopes are remapped in memory to the active project scope; explicitly named alternative scopes remain unchanged. Global documents win exact-content deduplication. `jambavan memory migrate` performs the same remap as a preflighted copy, aborts all writes on target ID/title conflicts, preserves invalidated documents and temporal metadata, never deletes the source, and records a path-hashed marker so diagnostics can detect later source changes.
+
+Explicit `semantic: true` queries with `JAMBAVAN_EMBED_MODEL` combine BM25 and local Ollama similarity ranks using reciprocal rank fusion. The service receives only the query and text from filtered local documents. Vectors are cached in memory. The default and automatic context paths remain lexical.
+
+`jambavan_session_handoff` accepts selected JSONL exports with an explicit host format and source. `SessionTurn` records preserve source and line identity, skip exact replays and stay out of startup summaries and handoff exports.
 
 MemPalace federation is a separate explicit read path. A persistent `mempalace-mcp` child is started lazily only for `provider: "mempalace"` or `provider: "all"`. The adapter validates the documented v3.5.0 read tool set (`mempalace_search`, `mempalace_get_drawer`, `mempalace_list_drawers`, `mempalace_get_taxonomy`, `mempalace_status`), maps scope/collection to wing/room, applies a 60-second timeout, bounds output, sanitizes failures, and reconnects once only after transport closure. It exposes no generic proxy and no MemPalace mutations.
 

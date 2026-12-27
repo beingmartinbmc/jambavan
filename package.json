@@ -74,6 +74,8 @@
     "presmoke:clients": "npm run build",
     "smoke:clients": "node scripts/smoke-clients.js",
     "smoke:pack": "node scripts/smoke-pack.js",
+    "audit:prod": "npm audit --omit=dev --audit-level=moderate --registry=https://registry.npmjs.org",
+    "prepublishOnly": "npm run audit:prod && npm run docs-check && npm run installer-check && npm run lint && npm test && npm run coverage",
     "prepack": "npm run build"
   },
   "dependencies": {

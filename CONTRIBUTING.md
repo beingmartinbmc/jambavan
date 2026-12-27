@@ -30,7 +30,7 @@ Keep changes focused, add a regression test for non-trivial behavior, and do not
 | Installer or host setup | `npm run docs-check`, `npm run installer-check` |
 | Runtime, CLI, or tool behavior | `npm run lint`, `npm test`, `npm run coverage` |
 | Dependencies or distributable contents | `npm run lint`, `npm test`, `npm run smoke:pack` |
-| Release preparation | `npm run docs-check`, `npm run installer-check`, `npm run lint`, `npm test`, `npm run coverage`, `npm run smoke:pack` |
+| Release preparation | `npm run prepublishOnly` (production audit, docs, installers, types, tests and coverage), then `npm run smoke:pack` |
 
 Run any narrower test that directly exercises the changed behavior as well. If a listed check is not applicable or cannot run, explain why in the pull request.
 

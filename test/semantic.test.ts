@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { embed } from '../src/memory/encoder';
 import { SQLite } from '../src/index/sqlite';
 import { mkTempConfig, withEnv } from '../test-support/config';
 import { buildMemoryHandlers } from '../src/tools/memory';
@@ -140,4 +141,51 @@ test('embedding errors preserve lexical evidence and never expose service detail
       stub.mock.restore();
     }
   });
+});
+
+test('the quantized encoder matches reference inference across successive window sizes', () => {
+  // Reference values from independent float32 matrix operations on the packed weights.
+  const q = embed('How do we avoid billing someone twice after a timeout?', 126);
+  const positive = embed('A second charge is prevented by reusing the payment idempotency key on every retry.', 1024);
+  const negative = embed('Why did the gardener plant a tree?', 1024);
+  const cosine = (x: Float32Array) => q.reduce((sum, v, i) => sum + x[i] * v, 0);
+  assert.ok(Math.abs(cosine(positive) - 0.5436) < 0.001);
+  assert.ok(Math.abs(cosine(negative) - 0.0248) < 0.001);
+  const short = embed('car', 126);
+  const first = embed('invoice '.repeat(126), 126);
+  assert.deepEqual(first, embed('invoice '.repeat(126) + 'timeout', 126));
+  assert.notDeepEqual(first, embed('invoice '.repeat(126) + 'timeout', 1024));
+  assert.deepEqual(embed('café', 126), embed('cafe', 126));
+  assert.deepEqual(embed('car', 126), short);
+});
+
+test('a paraphrase beats an incidental keyword in reads and automatic project context', async t => {
+  const { config, cleanup } = mkTempConfig();
+  t.after(cleanup);
+  const h = buildMemoryHandlers(config);
+  const query = 'How do we avoid billing someone twice after a timeout?';
+  h.jambavan_memory_store({ title: 'Gateway', body: 'A second charge is prevented by reusing the payment idempotency key on every retry.' });
+  h.jambavan_memory_store({ title: 'Network', body: 'Close the connection after a timeout.' });
+  h.jambavan_memory_store({ title: 'Locale', body: 'Use the operating system locale instead of the billing country.' });
+  assert.match(await h.jambavan_memory_read({ query, limit: 1 }), /^## Gateway\n/);
+  assert.match(projectMemoryContext(config, query, 500), /matches\)\n+### Gateway/);
+});
+
+test('old dimensions and corrupted cached vectors cannot supply rankings', { skip: !SQLite }, t => {
+  const { config, cleanup } = mkTempConfig();
+  t.after(cleanup);
+  const store = new MemoryStore(config.memoryDir);
+  store.store({ title: 'Note', body: 'automobile' });
+  const search = () => assert.equal(store.search('car')[0]?.doc.frontmatter.title, 'Note');
+  search();
+  const db = new SQLite!(path.join(config.memoryDir, '.vectors.db'));
+  try {
+    for (const bytes of [256 * 4, 384 * 4]) {
+      db.prepare('UPDATE vectors SET embedding=zeroblob(?)').run(bytes);
+      search();
+      const row = db.prepare('SELECT embedding FROM vectors').get()!;
+      assert.equal((row.embedding as Uint8Array).length, 384 * 4);
+      assert.ok((row.embedding as Uint8Array).some(Boolean));
+    }
+  } finally { db.close(); }
 });

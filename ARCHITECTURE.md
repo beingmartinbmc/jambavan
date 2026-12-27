@@ -412,16 +412,18 @@ jambavan_memory_read { "query": "graphql rationale", "scope": "my-project" }
   ├─ Filter by project scope, collection, source, tag and type
   ├─ Build BM25 corpus (title x3, tags x2, description x2, collection x2, source x1, body x1)
   ├─ Retrieve candidates by BM25 and pooled vector similarity
-  └─ Rerank by query token coverage, exact title and combined scores
+  └─ Rerank by archive-adjusted similarity, BM25 and exact title
 ```
 
 Project scope identity is derived in this order: validated `JAMBAVAN_SCOPE`; normalized Git remote path plus the initial commit; initial commit plus repository basename when no remote exists; or the historical absolute-path hash for a non-Git directory. Only a sanitized basename and digest appear in the scope. Raw remotes, credentials, and absolute paths are never project identifiers.
 
 When the default global archive is active, `MemoryArchive` can read an active repository's legacy `.jambavan/memory` store without changing it. Legacy `general` and old path-derived project scopes are remapped in memory to the active project scope; explicitly named alternative scopes remain unchanged. Global documents win exact-content deduplication. `jambavan memory migrate` performs the same remap as a preflighted copy, aborts all writes on target ID/title conflicts, preserves invalidated documents and temporal metadata, never deletes the source, and records a path-hashed marker so diagnostics can detect later source changes.
 
-The source build verifies and quantizes [Potion Base 8M](./assets/MODEL.md). Each query splits identifiers, looks up WordPiece vectors and normalizes their sum. The model uses at most 128 query pieces and 1,024 document pieces from the first 16,000 characters. The reranker compares up to 32 query pieces with the first 256 pieces of each candidate, averaging the strongest match per query piece. It reranks the union of the best keyword and vector candidates from each list, with a pool size of `max(32, 2 × limit)` per list. These scores are ranking signals, not probabilities.
+The source build verifies and quantizes [all-MiniLM-L12-v2](./assets/MODEL.md). The encoder splits identifiers and uses WordPiece tokens. A query gets up to 126 pieces. Documents use up to 1,024 pieces from the first 16,000 characters in non-overlapping windows of 126 plus two special tokens. The encoder pools contextual vectors into one normalized 384-dimensional vector per text. One lazy WebAssembly arena uses about 87 MB for unpacked projections and scratch space. No memory is sent to another process for built-in inference.
 
-SQLite stores reusable built-in vectors in `<memoryDir>/.vectors.db`. A cache miss, lock or corrupt cache triggers local computation. Node builds without FTS5 skip this cache and keep their code indexes in `.jambavan/portable-v1/`, separately from existing SQLite files. Both paths use the same archive filters and offline ranking.
+Search scores every filtered document. It keeps lexical matches and drops weak semantic-only hits, applying stricter thresholds to identifiers and failure records. For a unit document vector `v` and the filtered archive centroid `m`, `dot(v, m)` is that document’s average similarity to the archive. Subtracting half of its excess over `dot(m, m)` reduces the advantage of generic notes in linear time. BM25 contributes more for identifiers than for isolated words in a question. Exact titles receive a separate boost. Scores are relative to the filtered archive.
+
+SQLite stores document vectors in `<memoryDir>/.vectors.db` by ID and a digest of model revision and content. Locked, corrupt and read-only caches fall back to local computation. A process cache retains up to 2,048 vectors by digest. Node builds without FTS5 skip the persistent vector cache and keep code indexes in `.jambavan/portable-v1/`.
 
 With `JAMBAVAN_EMBED_MODEL` configured, explicit local memory queries add loopback Ollama similarities for up to 512 recent filtered documents. Each input is limited to 4,000 characters and the overall request budget is 15 seconds. The process caches Ollama vectors by model and text. Invalid responses fall back to offline ranking with a warning. Automatic context never sends text to Ollama.
 

@@ -12,3 +12,4 @@ coverage/
 *.original.md
 
 /assets/potion.bin*
+/assets/minilm.bin*

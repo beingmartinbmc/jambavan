@@ -18,7 +18,7 @@ Use Node 24 for the shortest path to the same environment as release CI:
 npm ci
 ```
 
-The first build or test verifies and packs the [offline model](./assets/MODEL.md). Keep the generated `assets/potion.bin` out of Git. Run `npm run bench:retrieval` after changing ranking and `npm run smoke:clients` with installed agent CLIs after changing MCP discovery.
+The first build or test verifies and packs the [offline model](./assets/MODEL.md). Keep the generated `assets/minilm.bin` out of Git. Run `npm run bench:retrieval` after changing ranking and `npm run smoke:clients` with installed agent CLIs after changing MCP discovery.
 
 Keep changes focused, add a regression test for non-trivial behavior, and do not commit `.jambavan/`, generated benchmark JSON, credentials, or local MCP configuration.
 

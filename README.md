@@ -120,7 +120,7 @@ Imported turns belong to the `sessions` collection. Look them up by source, host
 
 ## Search by meaning
 
-**Every memory search uses semantic retrieval and reranking.** The npm package includes a 7.9 MB quantized [Potion Base 8M](https://huggingface.co/minishlab/potion-base-8M) model. It works on the first query without an API key, a model server or another download. The model is trained for English. Keyword matching also handles Unicode and split identifiers.
+**Codex, Claude Code and Cursor get the same ranking through Jambavan MCP.** The npm package includes a 19.2 MB [4-bit MiniLM model](./assets/MODEL.md). It runs inside Node using WebAssembly SIMD. There is no separate setup, API key or first-query download. The model targets English. Keyword matching also handles Unicode and split identifiers.
 
 Try a search that uses different words from the note.
 
@@ -129,11 +129,11 @@ jambavan_memory_store {"title":"Note","body":"automobile","tags":["example"]}
 jambavan_memory_read {"query":"car","tag":"example"}
 ```
 
-Jambavan filters the archive before ranking. It takes candidates from both BM25 and vector similarity, then scores how well individual query terms match the candidate text. Exact titles receive a boost. Project memory in `jambavan_context` and failure searches use this same offline ranking. Code lookup uses symbol names, identifier words, source text and graph neighbors.
+Jambavan filters by project and metadata first. It ranks the remaining notes by meaning and BM25 keyword matches, boosts exact titles and discounts generic notes that resemble most of the archive. Memory reads, failure searches and project memory in `jambavan_context` share this ranking. Code lookup uses symbol names, identifier words, source text and graph neighbors.
 
-On Node builds with SQLite FTS5, `.vectors.db` in the memory directory caches vectors against document IDs and content digests. A change to the text or model invalidates the cached vector. Markdown remains the source of truth. The built-in model considers all filtered notes, up to the first 1,024 word pieces of each. BM25 covers the full text.
+The first search computes vectors for all matching notes. Large archives can take time to warm up. On Node builds with SQLite FTS5, Jambavan reuses vectors in `.vectors.db` until the text or model changes. Other builds reuse a bounded in-process cache. Markdown remains the source of truth. Semantic search covers up to 1,024 word pieces per note. BM25 covers the full text.
 
-### Add a larger local model
+### Use an existing Ollama service
 
 If you already run [Ollama](https://docs.ollama.com/api/embed), set `JAMBAVAN_EMBED_MODEL` to add its scores to explicit memory queries. The CLI and MCP use it automatically. This sends the query and up to 4,000 characters per record from the newest 512 filtered memories to `127.0.0.1:11434/api/embed`. Use only a trusted local service and model. Automatic context stays in process. When Ollama is unavailable, Jambavan reports the failure and continues with the built-in ranking.
 
@@ -151,7 +151,9 @@ Already use MemPalace? Set `provider: "mempalace"` or `provider: "all"` on a mem
 | [Mem0](https://docs.mem0.ai/open-source/overview) | Configurable extraction, vector stores and rerankers for applications | Explicit writes, local filters and automatic hybrid ranking for coding agents |
 | [Hugging Face Funes](https://huggingface.co/blog/funes) | Automatic session indexing, local embeddings and optional dataset sync | Selected JSONL imports with source labels and line numbers, plus local Markdown handoffs |
 
-Jambavan does not run automatic fact extraction with a language model, synchronize a hosted dataset or install chat capture hooks. On our [48-query retrieval check](https://github.com/beingmartinbmc/jambavan/blob/main/scripts/retrieval/README.md), the expected note ranked first for 24 queries with keyword matching alone, 32 with Jambavan’s built-in ranking and 40 with local MiniLM added. MemPalace scored 36, Mem0 scored 42 and Funes scored 44. This small synthetic test helped select the model. It does not establish a general ranking.
+Jambavan does not automatically extract facts with a language model, sync a hosted dataset or install chat capture hooks.
+
+In our [retrieval checks](https://github.com/beingmartinbmc/jambavan/blob/main/scripts/retrieval/README.md), the built-in model ranked the expected note first on 89 of 96 synthetic questions, up from 63 with the previous model. We used these questions during development. On a separate sample of 100 public programming questions, Jambavan ranked 67 answers first and 86 in the top three. Mem0 ranked 68 first and 83 in the top three. The checks cover short English texts and specific local configurations.
 
 ## Inspect a change
 
@@ -250,7 +252,7 @@ npm run smoke:pack
 npm run bench:retrieval
 ```
 
-With the corresponding CLIs installed, run `npm run smoke:clients` to test their MCP connections in disposable profiles. To run one client use `npm run smoke:clients -- codex`, `claude` or `cursor`. The check uses the Codex app server, Claude Code’s control protocol and Cursor Agent’s MCP commands. It opens no chat turn.
+With the corresponding CLIs installed, run `npm run smoke:clients` to test their MCP connections in disposable profiles. To run one client use `npm run smoke:clients -- codex`, `claude` or `cursor`. The check calls tools through the Codex app server and verifies tool discovery in Claude Code and Cursor Agent. The disposable Cursor profile needs a CLI with `mcp enable` support. It opens no chat turn.
 
 The package smoke test packs the project, installs it in a temporary directory and exercises the installed CLI and MCP protocol. It needs registry access. See [Contributing](https://github.com/beingmartinbmc/jambavan/blob/main/CONTRIBUTING.md) for release checks.
 

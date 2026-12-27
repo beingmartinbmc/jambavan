@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 root = Path(sys.argv[2])
-cases = json.loads(Path(__file__).with_name("cases.json").read_text())
+cases = json.loads((root / "cases.json").read_text(encoding="utf-8"))
 notes = [case[0] for case in cases]
 queries = [query for case in cases for query in case[1:]]
 

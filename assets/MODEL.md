@@ -1,55 +1,23 @@
-# Offline embedding model
+# Offline search model
 
-`potion.bin` contains the vocabulary and row-wise signed 8-bit quantization of
-[MinishLab Potion Base 8M](https://huggingface.co/minishlab/potion-base-8M/tree/bf8b056651a2c21b8d2565580b8569da283cab23),
-a 256-dimensional English [Model2Vec](https://github.com/MinishLab/model2vec)
-model by Stephan Tulkens and Thomas van Dongen, distilled from BAAI BGE Base English v1.5.
-See [Model2Vec](https://doi.org/10.5281/zenodo.17270888) and the MIT notices below.
+`minilm.bin` is a modified, quantized copy of
+[Sentence Transformers all-MiniLM-L12-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L12-v2/tree/a50ef00143b4d5391434df20ae11632588ac25be).
+The model and tokenizer are distributed under the [Apache License 2.0](./LICENSE-MiniLM.txt).
+The original model uses Microsoft MiniLM with 12 layers, 384 hidden dimensions and 12 attention heads.
 
-To reproduce it, download `model.safetensors` and `tokenizer.json` from the
-linked revision into a directory. Run `node scripts/pack-model.js /path/to/directory`
-from the checkout. The script checks the SHA-256 of both source files.
+Jambavan packs the vocabulary, token embeddings and encoder weights at build time. Groups of 32 weights share one bfloat16 scale. Each signed weight takes four bits. The packer clips extreme values to retain precision around zero. It retains float32 normalization parameters, biases, one token type and the first 128 position embeddings. It omits the pooler. The runtime uses a tanh approximation of GELU and normalizes the sum of contextual token vectors.
 
-MIT License
+## Reproduce the package assets
 
-Copyright (c) 2024 Thomas van Dongen
+Run `npm run model` to fetch and verify the two pinned files, or download
+`model.safetensors` and `tokenizer.json` from the linked revision into the same directory and run
+`node scripts/pack-model.js /path/to/directory`. The script checks the SHA-256 of both downloads and the packed artifact. The CLI never fetches weights at query time.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+The 972-byte `projection.wasm` contains only the SIMD matrix multiplication loop. It needs no imports. Its source is [projection.c](https://github.com/beingmartinbmc/jambavan/blob/main/scripts/projection.c). To reproduce it with Zig 0.14.1, run the following from the checkout.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+```sh
+zig cc -target wasm32-freestanding -O3 -msimd128 -ffp-contract=off -nostdlib \
+  -Wl,--no-entry -Wl,--strip-all scripts/projection.c -o assets/projection.wasm
+```
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-MIT License
-
-Copyright (c) 2022 staoxiao
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+The expected kernel SHA-256 is `ca7c7ae69a58875d93f518a75f546bfc7653eb15f689b8a0313b712728c3cfed`. Neither Zig nor a native ML runtime is required to install or use Jambavan.

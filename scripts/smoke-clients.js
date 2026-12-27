@@ -74,6 +74,11 @@ async function codex() {
     assert.match(await invoke('jambavan_context', { query: 'invoice total' }), /computeInvoiceTotal/);
     await invoke('jambavan_memory_store', { title: 'Note', body: 'automobile' });
     assert.match(await invoke('jambavan_memory_read', { query: 'car' }), /automobile/);
+    const query = 'How do we avoid billing someone twice after a timeout?';
+    await invoke('jambavan_memory_store', { title: 'Gateway', body: 'Reuse the payment idempotency key to prevent a second charge on retry.' });
+    await invoke('jambavan_memory_store', { title: 'Network', body: 'Close the connection after a timeout.' });
+    assert.match(await invoke('jambavan_memory_read', { query, limit: 1 }), /^## Gateway/);
+    assert.match(await invoke('jambavan_context', { query }), /### Gateway/);
   });
 }
 
@@ -105,6 +110,8 @@ async function claude() {
 
 function cursor() {
   const mcp = verb => execFileSync('cursor-agent', ['mcp', verb, 'jambavan'], { env, cwd, timeout: 30000, encoding: 'utf8' });
+  const help = execFileSync('cursor-agent', ['mcp', '--help'], { env, cwd, timeout: 30000, encoding: 'utf8' });
+  assert.match(help, /^\s+enable\b/m, 'The isolated Cursor check needs a CLI with mcp enable support');
   mcp('enable');
   const output = mcp('list-tools');
   assert.deepEqual([...output.matchAll(/- (jambavan_\w+) \(/g)].map(m => m[1]).sort(), tools);

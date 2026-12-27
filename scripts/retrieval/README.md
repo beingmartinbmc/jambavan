@@ -1,32 +1,69 @@
-# Local retrieval check
+# Local retrieval checks
 
-[The corpus](./cases.json) has 24 synthetic English engineering notes. Each row contains the note text, a keyword query and a paraphrase with one expected answer. Every engine sees the same notes without answer-bearing metadata. The 48 questions cover payments, sessions, storage, delivery, releases, testing and localization.
+Each engine receives the same short English texts and questions. Each question has one expected note. **First** counts rank-one hits, **Top 3** counts hits at ranks one through three, and **MRR@3** averages the reciprocal rank with zero for misses. These checks measure ranking. They do not measure fact extraction, long conversations, privacy or application-level answer quality.
 
-## Results on macOS arm64
+## Independent check on programming questions
 
-| Configuration | First of 48 | In top 3 | First on 24 paraphrases | MRR@3 |
-| --- | ---: | ---: | ---: | ---: |
-| Jambavan BM25 alone | 24 | 26 | 0 | 0.521 |
-| Jambavan 3 built-in | 32 | 40 | 8 | 0.740 |
-| Jambavan 3 + Ollama MiniLM | 40 | 46 | 16 | 0.896 |
-| MemPalace 3.3.3 | 36 | 47 | 12 | 0.858 |
-| Mem0 2.2.1 + Ollama MiniLM | 42 | 47 | 18 | 0.924 |
-| Funes 1.15.0 | 44 | 48 | 20 | 0.955 |
+We selected the model and ranking parameters before running this check. We used the first 100 queries in the [CQAdupStack Programmers test data](https://huggingface.co/datasets/mteb/cqadupstack-programmers/tree/339629ee116f204b54b1cfd50b9084199a6d415c) with a single positive label and a distinct target title. The search corpus is those 100 question titles. This is a small title-only sample, not a full MTEB run. We did not check for training-data overlap in the pretrained models.
 
-MRR@3 averages the reciprocal rank of the expected note. A miss in the first three contributes zero. All configurations ranked the keyword questions first. The difference came from paraphrases. For example, the offline model missed the link between a forgotten credential and a password reset. A larger embedding model helped.
+| Engine | First / 100 | Top 3 | MRR@3 |
+| --- | ---: | ---: | ---: |
+| Jambavan BM25 | 45 | 59 | 0.512 |
+| Previous built-in (Potion) | 59 | 70 | 0.637 |
+| **Jambavan built-in** | **67** | **86** | **0.750** |
+| Jambavan + Ollama | 68 | 87 | 0.762 |
+| MemPalace | 60 | 83 | 0.702 |
+| Mem0 | 68 | 83 | 0.748 |
+| Funes | 57 | 73 | 0.635 |
 
-We used this set to compare models during development, so it is not a held-out evaluation. Short English notes, one expected answer per query, and a tiny corpus limit what can be inferred. The check measures ranking only. It excludes extraction, ingestion quality, long conversations, latency, negative queries and cost. Models and supported features differ across tools.
+Mem0 ranked one more answer first than the built-in model. Jambavan found three more in the top three. Differences this small are weak evidence for a general ranking.
+
+## Development checks
+
+The [original](./cases.json) and [additional](./extra.json) sets each contain 24 synthetic engineering notes. Each row holds the text, a keyword query and a paraphrase. We used both sets to compare models. All systems ranked the 24 keyword queries first on each set.
+
+| Engine | Original first / 48 | Top 3 | MRR@3 | Additional first / 48 | Top 3 | MRR@3 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Jambavan BM25 | 24 | 26 | 0.521 | 24 | 26 | 0.517 |
+| Previous built-in (Potion) | 32 | 40 | 0.740 | 31 | 37 | 0.701 |
+| **Jambavan built-in** | **47** | **48** | **0.990** | **42** | **47** | **0.924** |
+| Jambavan + Ollama | 45 | 48 | 0.969 | 43 | 46 | 0.927 |
+| MemPalace | 36 | 47 | 0.858 | 35 | 46 | 0.840 |
+| Mem0 | 42 | 47 | 0.924 | 41 | 46 | 0.903 |
+| Funes | 44 | 48 | 0.955 | 38 | 43 | 0.840 |
+
+The old model used the same vector for each occurrence of a word piece. It missed connections like a forgotten credential and a password reset. The new model encodes words in context and discounts notes similar to the whole filtered archive. Together those changes raised first-place paraphrase hits from 15 to 41 out of 48.
+
+The improvement costs CPU and memory. On one Apple M4 Max run with Node 24.15.0, a fresh SQLite cache and 24 original notes, the first in-process search took 562 ms and the following 47 had a median of 10.4 ms. The old model took 26 ms and 0.6 ms respectively. This excludes CLI startup. A first search over long or numerous uncached documents can take much longer.
+
+## Configurations
+
+- **Jambavan** uses blank titles, tags and descriptions and calls the production memory ranker. The default is [4-bit all-MiniLM-L12-v2](../../assets/MODEL.md). The previous implementation is commit `133945a`. The optional Ollama run used local `all-minilm` on Ollama 0.20.2. The adapter fails if that service falls back.
+- **MemPalace 3.3.3** uses ChromaDB 1.5.8 with the default local MiniLM model, one drawer per note and `search_memories`. This skips closet extraction.
+- **Mem0 2.2.1** uses `ollama==0.6.5`, local Qdrant, `all-minilm` at 384 dimensions, `infer=False` and `top_k=3`. No hosted model, generated facts, fastembed or spaCy extensions were used.
+- **Funes 1.15.0** uses one [JSONL](https://github.com/huggingface/funes/blob/main/docs/funes-jsonl.md) session per note and `funes recall --memory local -k 3`, with BGE Small English v1.5 and GTE ModernBERT reranking.
 
 ## Reproduce
 
-From the project root, run `npm ci` and `npm run bench:retrieval`. The default run compares the keyword baseline and the exact offline ranking code used by Jambavan. Use `VERBOSE=1` to print ranked zero-based row IDs.
+From the project root, run `npm ci`. Run either development check with the default BM25 and built-in targets.
 
-For the other configurations, use the tools below in separate environments. The runner creates and removes temporary indexes. Model caches managed by third-party tools can persist. Use a temporary `HF_HOME` for Funes if you want to isolate its downloads.
+```sh
+npm run bench:retrieval
+npm run bench:retrieval -- --extra
+```
 
-- **Jambavan** uses blank titles and tags so it cannot exploit metadata. The default model is [Potion Base 8M](../../assets/MODEL.md). The Ollama run requires `all-minilm` on the local server and fails if the service falls back. We used Ollama 0.20.2, MiniLM model ID `1b226e2802db`. A separate run with `snowflake-arctic-embed:110m` scored 38 first and 46 in the top three.
-- **MemPalace** uses the Python package with its default Chroma MiniLM model, one drawer per note, and `search_memories`. This skips automatic closet extraction.
-- **Mem0** uses `mem0ai==2.2.1`, `ollama==0.6.5`, local Qdrant, MiniLM at 384 dimensions, `infer=False`, and `top_k=3`. The optional fastembed and spaCy extensions were absent. No hosted model or generated facts were used.
-- **Funes** uses one [JSONL](https://github.com/huggingface/funes/blob/main/docs/funes-jsonl.md) session per note and `funes recall --memory local -k 3`, with the default BGE Small English v1.5 embedder and GTE ModernBERT reranker. This requires the Funes CLI on `PATH`.
+For the public sample, fetch the pinned files into an empty temporary directory. The runner only reads local files.
+
+```sh
+data=$(mktemp -d)
+base=https://huggingface.co/datasets/mteb/cqadupstack-programmers/resolve/339629ee116f204b54b1cfd50b9084199a6d415c
+curl -fsSL "$base/corpus.jsonl" -o "$data/corpus.jsonl"
+curl -fsSL "$base/queries.jsonl" -o "$data/queries.jsonl"
+curl -fsSL "$base/qrels/test.tsv" -o "$data/test.tsv"
+CQA_DIR="$data" npm run bench:retrieval
+```
+
+To compare other engines, install each separately and pass any subset of target names after `--`. Use `VERBOSE=1` to print zero-based ranked IDs. The runner deletes each temporary index. External tools manage their own models. Use a disposable `HF_HOME` for Funes and a dedicated Ollama server with its own `OLLAMA_MODELS` directory to isolate downloads.
 
 ```sh
 export MEMPALACE_PYTHON=/path/to/mempalace/bin/python
@@ -34,5 +71,3 @@ export MEM0_PYTHON=/path/to/mem0/bin/python
 export JAMBAVAN_EMBED_MODEL=all-minilm
 npm run bench:retrieval -- bm25 jambavan ollama mempalace mem0 funes
 ```
-
-Any subset of the six names can be supplied. The Python adapters are benchmark-only and are excluded from the npm package.

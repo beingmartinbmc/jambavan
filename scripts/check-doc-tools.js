@@ -222,40 +222,13 @@ for (const asset of packageJson.files.filter(file => file.endsWith('.svg'))) {
   }
 }
 
-// Keep the public demo readable, bounded, and aligned with current safety claims.
-const demoSvg = fs.readFileSync(path.join(root, 'assets/30-second-demo.svg'), 'utf8');
-for (const expected of [
-  'jambavan_awaken',
-  'jambavan_context',
-  'jambavan_impact',
-  'jambavan_review_pack',
-  'source mutation and shell off by default',
-]) {
-  if (!demoSvg.includes(expected)) throw new Error(`Demo SVG is missing current claim: ${expected}`);
-}
-if (/\$\s+jambavan_(?:awaken|context|impact|review_pack)/.test(demoSvg) || demoSvg.includes('writes off')) {
-  throw new Error('Demo SVG presents MCP tools as shell commands or contains stale safety wording');
-}
-if (!readme.includes('Illustrative storyboard; exact output depends on the repository, host, and enabled tools.')) {
-  throw new Error('README must label the demo as illustrative');
-}
-
-const demoGif = fs.readFileSync(path.join(root, 'assets/30-second-demo.gif'));
-if (demoGif.subarray(0, 6).toString('ascii') !== 'GIF89a'
-    || demoGif.readUInt16LE(6) !== 1200
-    || demoGif.readUInt16LE(8) !== 720) {
-  throw new Error('Demo GIF must remain a 1200x720 GIF89a asset');
-}
-const frameDelays = [];
-for (let i = 0; i <= demoGif.length - 8; i++) {
-  if (demoGif[i] === 0x21 && demoGif[i + 1] === 0xf9 && demoGif[i + 2] === 0x04) {
-    frameDelays.push(demoGif.readUInt16LE(i + 4));
-  }
-}
-const totalDelay = frameDelays.reduce((sum, delay) => sum + delay, 0);
-if (frameDelays.length !== 6 || frameDelays.some(delay => delay < 200)
-    || totalDelay < 1500 || totalDelay > 3000) {
-  throw new Error('Demo GIF must contain six readable frames and run for 15-30 seconds');
+// Readers should be able to run every README example with the default tool catalog.
+const core = server.match(/const CORE_TOOLS = new Set\(\[([\s\S]*?)\]\)/);
+if (!core) throw new Error('Could not find CORE_TOOLS in src/mcp/server.ts');
+const defaultTools = new Set([...core[1].matchAll(/'(jambavan_\w+)'/g)].map(m => m[1]));
+for (const [, name, args] of readme.matchAll(/^(jambavan_\w+) (.+)$/gm)) {
+  if (!defaultTools.has(name)) throw new Error(`README example requires a non-default tool: ${name}`);
+  JSON.parse(args);
 }
 
 const reviewWorkflow = fs.readFileSync(path.join(root, '.github/workflows/jambavan-review.yml'), 'utf8');

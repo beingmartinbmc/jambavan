@@ -85,7 +85,7 @@ jobs:
   review:
     uses: beingmartinbmc/jambavan/.github/workflows/jambavan-review.yml@main
     with:
-      package_version: 3.0.0
+      package_version: 3.0.1
 ```
 
 The workflow needs only read access to repository contents. Pin `package_version` and the workflow reference to a release or commit for reproducible runs. Use the CLI for the full report.
